@@ -21,6 +21,7 @@ files = [
   "custom_components/opti_akku/ambitious_precharge.py",
   "custom_components/opti_akku/arbitrage.py",
   "custom_components/opti_akku/battery_model.py",
+  "custom_components/opti_akku/cell_voltage_throttle.py",
   "custom_components/opti_akku/charge_curve.py",
   "custom_components/opti_akku/command_evidence.py",
   "custom_components/opti_akku/demand_accuracy.py",

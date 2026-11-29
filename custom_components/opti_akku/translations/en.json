@@ -128,7 +128,9 @@
           "akkusteuerung_wr_ac_ueberschuss_grenze": "AC surplus threshold",
           "opti_manuelle_ladegrenze": "Forecast-independent charge limit (temporary)",
           "charge_curve": "Charge curve (optional)",
-          "opti_standby_reserve_soc": "Standby reserve before grid charging"
+          "opti_standby_reserve_soc": "Standby reserve before grid charging",
+          "cell_voltage_max": "Highest cell voltage (optional, e.g. BYD BMU)",
+          "opti_zellspannung_drossel_v": "Cell voltage throttle from (V)"
         },
         "data_description": {
           "minsoc": "Lower state of charge the strategy discharges the battery to. Default 10 %.",
@@ -139,7 +141,9 @@
           "akkusteuerung_wr_ac_ueberschuss_grenze": "0 turns this off. Useful when PV power exceeds the inverter's AC power and output is clipped around midday. The battery then charges from surplus above the limit if PV surplus charging is allowed. Suggestion for the detected model: {ac_limit_suggestion}. The value is not applied automatically.",
           "opti_manuelle_ladegrenze": "Temporarily uses the maximum charge power instead of the forecast-based steps. Temperature, upper state-of-charge and balancing limits stay in effect. Turns off again after a restart or reload, except for the reload after enabling an Opti entity.",
           "charge_curve": "Up to five points of charge level and maximum charge power. From a point's charge level upwards its power is the upper limit; when the charge level falls, a point holds until it is 2 percentage points below it. Below that band of the first point the curve does not limit. Example: from 85 % 4000 W, from 93 % 3000 W, from 99 % 250 W, at 100 % 70 W. It applies in every mode, including manual modes and grid charging, and only lowers: temperature, balancing and maximum charge power stay active, and a PV peak does not lift it. Power must not rise with the charge level. 0 W blocks charging from that point. Leave empty for unchanged behaviour.",
-          "opti_standby_reserve_soc": "SMA STP SE only. At night with an empty battery the inverter goes into standby and accepts no commands until morning. When grid charging is planned before sunrise, Opti Akku stops discharging at this charge level so the inverter stays awake; in all other nights the battery may still discharge down to the minimum charge level. Has no effect when the minimum charge level is at or above this value. 0 turns the reserve off."
+          "opti_standby_reserve_soc": "SMA STP SE only. At night with an empty battery the inverter goes into standby and accepts no commands until morning. When grid charging is planned before sunrise, Opti Akku stops discharging at this charge level so the inverter stays awake; in all other nights the battery may still discharge down to the minimum charge level. Has no effect when the minimum charge level is at or above this value. 0 turns the reserve off.",
+          "cell_voltage_max": "Fast updating sensor of the highest cell voltage (V or mV), for example from a BYD BMU. Values older than 180 s count as stale. Needed for the cell voltage throttle.",
+          "opti_zellspannung_drossel_v": "Lowers the charge power in every mode as soon as the highest cell reaches this voltage: 10 % of the capacity per hour, from +50 mV 5 %, from +100 mV 2 %. A reached step holds until the state of charge has fallen 2 percentage points below its highest value since then. If the configured source is missing or stale, the strictest step applies from 60 % state of charge. 0 = off, otherwise 3.35 to 3.50 V; default 3.45 V. Without the highest cell voltage source nothing changes."
         }
       },
       "tariff": {
@@ -809,7 +813,9 @@
           "akkusteuerung_wr_ac_ueberschuss_grenze": "AC surplus threshold",
           "opti_manuelle_ladegrenze": "Forecast-independent charge limit (temporary)",
           "charge_curve": "Charge curve (optional)",
-          "opti_standby_reserve_soc": "Standby reserve before grid charging"
+          "opti_standby_reserve_soc": "Standby reserve before grid charging",
+          "cell_voltage_max": "Highest cell voltage (optional, e.g. BYD BMU)",
+          "opti_zellspannung_drossel_v": "Cell voltage throttle from (V)"
         },
         "data_description": {
           "minsoc": "Lower state of charge the strategy discharges the battery to. Default 10 %.",
@@ -820,7 +826,9 @@
           "akkusteuerung_wr_ac_ueberschuss_grenze": "0 turns this off. Useful when PV power exceeds the inverter's AC power and output is clipped around midday. The battery then charges from surplus above the limit if PV surplus charging is allowed. Suggestion for the detected model: {ac_limit_suggestion}. The value is not applied automatically.",
           "opti_manuelle_ladegrenze": "Temporarily uses the maximum charge power instead of the forecast-based steps. Temperature, upper state-of-charge and balancing limits stay in effect. Turns off again after a restart or reload, except for the reload after enabling an Opti entity.",
           "charge_curve": "Up to five points of charge level and maximum charge power. From a point's charge level upwards its power is the upper limit; when the charge level falls, a point holds until it is 2 percentage points below it. Below that band of the first point the curve does not limit. Example: from 85 % 4000 W, from 93 % 3000 W, from 99 % 250 W, at 100 % 70 W. It applies in every mode, including manual modes and grid charging, and only lowers: temperature, balancing and maximum charge power stay active, and a PV peak does not lift it. Power must not rise with the charge level. 0 W blocks charging from that point. Leave empty for unchanged behaviour.",
-          "opti_standby_reserve_soc": "SMA STP SE only. At night with an empty battery the inverter goes into standby and accepts no commands until morning. When grid charging is planned before sunrise, Opti Akku stops discharging at this charge level so the inverter stays awake; in all other nights the battery may still discharge down to the minimum charge level. Has no effect when the minimum charge level is at or above this value. 0 turns the reserve off."
+          "opti_standby_reserve_soc": "SMA STP SE only. At night with an empty battery the inverter goes into standby and accepts no commands until morning. When grid charging is planned before sunrise, Opti Akku stops discharging at this charge level so the inverter stays awake; in all other nights the battery may still discharge down to the minimum charge level. Has no effect when the minimum charge level is at or above this value. 0 turns the reserve off.",
+          "cell_voltage_max": "Fast updating sensor of the highest cell voltage (V or mV), for example from a BYD BMU. Values older than 180 s count as stale. Needed for the cell voltage throttle.",
+          "opti_zellspannung_drossel_v": "Lowers the charge power in every mode as soon as the highest cell reaches this voltage: 10 % of the capacity per hour, from +50 mV 5 %, from +100 mV 2 %. A reached step holds until the state of charge has fallen 2 percentage points below its highest value since then. If the configured source is missing or stale, the strictest step applies from 60 % state of charge. 0 = off, otherwise 3.35 to 3.50 V; default 3.45 V. Without the highest cell voltage source nothing changes."
         }
       },
       "tariff": {
@@ -2030,6 +2038,9 @@
       },
       "state_pv_dc_b_w": {
         "name": "PV power string B"
+      },
+      "state_cell_voltage_max_v": {
+        "name": "Highest cell voltage"
       }
     },
     "button": {
@@ -2142,6 +2153,9 @@
       },
       "opti_standby_reserve_soc": {
         "name": "Standby reserve before grid charging"
+      },
+      "opti_zellspannung_drossel_v": {
+        "name": "Cell voltage throttle"
       }
     }
   },
@@ -2351,6 +2365,9 @@
     },
     "switch_value_invalid": {
       "message": "Switches need a true or false value."
+    },
+    "cell_voltage_throttle_invalid": {
+      "message": "The cell voltage throttle must be 0 (off) or between 3.35 and 3.50 V."
     }
   },
   "issues": {

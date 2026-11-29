@@ -150,6 +150,45 @@ Ob die Kurve gerade greift, zeigt der **Entscheidungsgrund** im Attribut
 [Entscheidungen nachvollziehen](operation.md#entscheidungen-nachvollziehen).
 Die **Geplante Ladeleistung** der Strategie enthält die Kurve nicht.
 
+### Drossel nach höchster Zellspannung
+
+Kurz vor dem oberen Knie ist der Ladestand von LFP-Akkus wenig verlässlich: Das
+BMS kann noch rund 80 % melden, während die höchste Zelle schon nahe an ihrer
+Überspannungsgrenze (bei BYD 3,65 V) liegt. Erst wenn sie diese erreicht, setzt
+das BMS den Ladestand auf 100 %. SoC-Stufen und Ladekurve greifen dann zu spät,
+und das BMS klemmt den Ladestrom mit „Cells overvoltage“.
+
+Unter **Akku und Leistungsgrenzen** lässt sich deshalb die Quelle **Höchste
+Zellspannung** eintragen (Volt oder Millivolt, z. B. ein BMU-Wert der BYD).
+Wie bei der niedrigsten Zellspannung eignet sich nur ein schnell
+aktualisierter Sensor; Werte älter als 180 s gelten als veraltet. Ab der
+Einstellung **Zellspannungs-Drossel ab** (`input_number.opti_zellspannung_drossel_v`,
+Standard 3,45 V, 0 = aus, sonst 3,35 bis 3,50 V) gelten drei Stufen:
+
+| Höchste Zelle | Obergrenze | Bei 12,8 kWh |
+|---|---:|---:|
+| ab Schwelle | 10 % der Kapazität pro Stunde | 1280 W |
+| ab Schwelle + 50 mV | 5 % | 640 W |
+| ab Schwelle + 100 mV | 2 % | 256 W |
+
+- Eine Stufe greift sofort, wenn ein einzelner Messwert sie erreicht. Weniger
+  Ladestrom senkt auch die Zellspannung; ein Lösen nach Spannung würde deshalb
+  pendeln. Eine erreichte Stufe bleibt, bis der Ladestand 2 Prozentpunkte unter
+  dem höchsten Ladestand seit dem Auslösen liegt, also nach echtem Entladen.
+  Springt das BMS zwischendurch auf 100 %, zählt der Abstand ab dort.
+- Wie die Ladekurve senkt die Drossel nur ab und gilt in jedem Modus, auch bei
+  manuellen Modi, beim Netzladen und bei einer PV-Spitze.
+- Ist die Quelle eingetragen, aber veraltet, ungültig oder unplausibel (außerhalb
+  2 bis 4 V), gilt ab 60 % Ladestand die strengste Stufe; darunter bleibt eine
+  schon erreichte Stufe bestehen. Die Quelle erscheint zusätzlich als
+  Quellenfehler.
+- Ohne Quelle oder mit 0 ändert sich nichts. Der Zustand liegt nur im Speicher;
+  nach einem Neustart setzt ihn der nächste Messwert.
+- Balancing erreicht weiter 100 %, nur langsamer. `charge_power_limits` nennt die
+  wirksame Stufe, etwa `Zellspannungs-Drossel Stufe 1 (ab 3,45 V): 10 % der
+  Kapazität bis zum Entladen`. Die **Geplante Ladeleistung** und die Planung des
+  ehrgeizigen Vorladens enthalten die Drossel nicht.
+
 Für ausgeschlossene Verbraucher wie Wallboxen gibt es unter **Anlage und
 Messwerte** die Auswahl **Ausschlusslasten mit unverändert gültigen 0 W**.
 Hier dürfen nur bereits ausgeschlossene Sensoren gewählt werden, deren

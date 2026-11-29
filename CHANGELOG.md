@@ -8,6 +8,17 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **Ladeleistung nach höchster Zellspannung drosseln.** Neue optionale Quelle
+  „Höchste Zellspannung“ und Einstellung `input_number.opti_zellspannung_drossel_v`
+  (Standard 3,45 V). Ab der Schwelle begrenzt Opti Akku die Ladeleistung in jedem
+  Modus auf 10 %, ab +50 mV auf 5 % und ab +100 mV auf 2 % der Kapazität pro
+  Stunde, bis der Akku wieder 2 Prozentpunkte entladen hat. Anlass: Beim
+  Peak-Vorladen mit 2,6 kW erreichte die höchste Zelle schon bei 79 % SoC
+  3,645 V und das BMS meldete Überspannung. Ist die Quelle eingetragen, aber
+  ausgefallen, gilt ab 60 % SoC die strengste Stufe. Ohne Quelle ändert sich nichts.
+
 ## [2026.11-beta11] - 2026-11-28
 
 ### Behoben

@@ -39,6 +39,7 @@ from .arbitrage import (
 )
 from .battery_model import ENGINE_ENTITY as BATTERY_MODEL_ENTITY
 from .battery_model import BatteryModel
+from . import cell_voltage_throttle
 from .charge_curve import HYSTERESIS_POINTS, ChargeCurveError, active_points, curve_limit, parse_curve
 from .command_evidence import build_command_evidence
 from .device import PendingCommandError, DeviceAdapter, StaleCommandError
@@ -135,7 +136,7 @@ def _build_metadata(engine: Any) -> dict:
                 identity = entity.get("unique_id", "")
                 metadata[f"{kind}.{identity}"] = dict(entity)
     for key, (_canonical, label, family) in SOURCE_DEFINITIONS.items():
-        label = {"pv_power": "Wechselrichterleistung AC", "price_series": "Strompreisreihe", "cell_spread": "Zellspreizung in Ruhe", "cell_voltage_min": "Niedrigste Zellspannung"}.get(key, label)
+        label = {"pv_power": "Wechselrichterleistung AC", "price_series": "Strompreisreihe", "cell_spread": "Zellspreizung in Ruhe", "cell_voltage_min": "Niedrigste Zellspannung", "cell_voltage_max": "Höchste Zellspannung"}.get(key, label)
         metadata[_canonical] = {"name": label, "unit_of_measurement": {"power": "W", "energy": "kWh", "price": "ct/kWh", "voltage_spread": "mV", "voltage": "V"}[family], "state_class": "measurement"}
     metadata.update({
         "sensor.opti_soc": {"name": "Ladezustand", "unit_of_measurement": "%", "device_class": "battery", "state_class": "measurement"},
@@ -240,6 +241,8 @@ def validate_single_setting(key: str, value: Any) -> float | bool:
         raise translated(ServiceValidationError, "setting_invalid")
     if key == "input_number.opti_zellspannung_reserve_v" and number != 0 and not 2.9 <= number <= 3.1:
         raise translated(ServiceValidationError, "cell_voltage_reserve_invalid")
+    if key == cell_voltage_throttle.START_SETTING and not cell_voltage_throttle.start_valid(number):
+        raise translated(ServiceValidationError, "cell_voltage_throttle_invalid")
     return number
 
 
@@ -424,6 +427,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Charge curve points held by their hysteresis; in memory only. None
         # after start: the first cycle takes the stricter reading (#205).
         self._charge_curve_held: frozenset[int] | None = None
+        # Reached stage of the cell voltage ceiling; in memory only.
+        self._cell_throttle_hold: cell_voltage_throttle.ThrottleHold | None = None
         self._manual_ev_latched = False
         self._manual_ev_clear_since: datetime | None = None
         self._manual_cell_latched = False
@@ -932,7 +937,28 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # so a small curve power stays a small window, not a closed one.
             for key in ("charge_power_w", "charge_setpoint_w", "max_charge_w", "min_charge_w"):
                 parameters[key] = min(parameters[key], curve[0])
+        if (cell_limit := self._cell_throttle_limit(states)) is not None:
+            # Same contract as the curve: minimum only, in every mode.
+            for key in ("charge_power_w", "charge_setpoint_w", "max_charge_w", "min_charge_w"):
+                parameters[key] = min(parameters[key], cell_limit[0])
         return parameters
+
+    def _cell_throttle_args(self, states: Mapping[str, Any]) -> dict[str, Any]:
+        return {"configured": bool(self.entry.options.get("sources", {}).get(cell_voltage_throttle.SOURCE_KEY)),
+                "start": round(float(self.settings[cell_voltage_throttle.START_SETTING]), 3),
+                "cell": finite(states.get(cell_voltage_throttle.STATE)),
+                "soc": finite(states.get("sensor.opti_soc"))}
+
+    def _cell_throttle_limit(self, states: Mapping[str, Any]) -> tuple[float, str] | None:
+        """Ceiling and note from the highest cell voltage; reads the hold only."""
+        return cell_voltage_throttle.ceiling(
+            self._cell_throttle_hold, **self._cell_throttle_args(states),
+            capacity_kwh=finite(states.get("sensor.opti_battery_capacity_kwh")))
+
+    def _update_cell_throttle_hold(self, states: Mapping[str, Any]) -> None:
+        """Advance the cell voltage stage once per control cycle."""
+        self._cell_throttle_hold = cell_voltage_throttle.advance(
+            self._cell_throttle_hold, **self._cell_throttle_args(states))
 
     def _parse_charge_curve(self) -> tuple[tuple[int, int], ...] | None:
         """The stored curve, or None when it cannot be read."""
@@ -1473,6 +1499,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             mode, safety_reason = "Akku Pause", "Interner Fehler: Pause bis 60 s fehlerfrei"
         reason = safety_reason or ("Manuelle Auswahl" if self.manual_mode else result.reason)
         self._update_charge_curve_hold(result.states)
+        self._update_cell_throttle_hold(result.states)
         params = self._parameters(result.states)
         # Text only, no wattage: values here change every update and would
         # flood the Recorder via the reason sensor's attributes (issue #129).
@@ -1482,6 +1509,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             charge_power_limits.append("Akkutemperatur ab 45 °C: Ladeleistung im manuellen Modus begrenzt")
         if (curve := self._charge_curve_limit(result.states)) is not None:
             charge_power_limits.append(curve[1])
+        if (cell_limit := self._cell_throttle_limit(result.states)) is not None:
+            charge_power_limits.append(cell_limit[1])
         if (arbitrage_hold.get("hold_controls_battery")
                 or result.decision_id in (PEAK_RANK_HOLD_DECISION, STANDBY_RESERVE_DECISION)
                 or (result.decision_id == ambitious_precharge.DECISION

@@ -70,6 +70,7 @@ TRANSLATED_STATE_KEYS = frozenset({
     "sensor.opti_battery_charge_w",
     "sensor.opti_battery_discharge_w",
     "sensor.opti_battery_model",
+    "sensor.opti_cell_voltage_max_v",
     "sensor.opti_cell_voltage_min_v",
     "sensor.opti_clipping_forecast_kwh",
     "sensor.opti_engine_diagnostics",

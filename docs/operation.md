@@ -417,6 +417,19 @@ bleibt davon unberührt.
 Ein fälliger Balancing-Zyklus hat weiterhin Vorrang und darf den Akku gezielt
 bis 100 Prozent laden.
 
+Tagsüber hält der Balancing-Watchdog „Akku nur Laden“ (PV-Vollladung) nur, wenn
+die PV-Prognose den Vollstand erreichbar macht: Der prognostizierte
+PV-Überschuss bis Sonnenuntergang (`pv_surplus_kwh` von
+`sensor.opti_forecast_score`, mit dem eingestellten Prognose-Optimismus) muss
+die Energie bis 100 Prozent (`needed_full_kwh`) decken. Ist das Tor einmal
+offen, bleibt es bis 80 Prozent dieses Bedarfs offen, damit Prognose-Updates
+nicht flattern. An dunklen Tagen bleibt der Watchdog „aus“ (Grund „warte auf
+PV-Tag“), die übrige Strategie darf entladen, und mit eingeschaltetem
+`input_boolean.opti_balancing_netzladen` nutzt der Watchdog auch tagsüber ein
+Netzfenster nach denselben Regeln wie nachts. Fehlt die Tagesprognose, hält er
+wie bisher ohne Tor. Das Attribut `pv_gate` zeigt `offen`, `zu` oder
+`keine Prognose`.
+
 Die optionale **Balancing-Haltezeit** (`input_number.opti_balancing_haltezeit_h`)
 verhindert danach ein sofortiges Entladen durch den Ladedeckel. Standard ist
 0 Stunden (aus); einstellbar sind bis zu 6 Stunden in Schritten von 0,5 Stunden.

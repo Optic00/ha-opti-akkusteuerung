@@ -8,6 +8,18 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ## [Unreleased]
 
+### Behoben
+
+- **Balancing-Watchdog hält an dunklen Tagen nicht mehr den ganzen Tag „nur Laden“.**
+  Die PV-Vollladung fürs Balancing sperrte bisher an jedem fälligen Tag von
+  Sonnenaufgang bis Sonnenuntergang das Entladen, auch wenn die Prognose den
+  Vollstand nie erreichbar machte. Der Akku stand still, das Haus bezog Netzstrom. Jetzt
+  gilt ein Forecast-Gate: „pv“ nur, wenn der prognostizierte PV-Überschuss bis
+  Sonnenuntergang die Energie bis 100 % deckt (Halten bis 80 % gegen Flattern).
+  Sonst wartet der Watchdog auf einen PV-Tag oder nutzt mit
+  `opti_balancing_netzladen` auch tagsüber ein Netzfenster. Ohne Tagesprognose
+  bleibt das bisherige Verhalten. Neues Attribut `pv_gate`.
+
 ## [2026.11-beta11] - 2026-11-28
 
 ### Behoben

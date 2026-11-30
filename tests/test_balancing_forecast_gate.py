@@ -5,7 +5,9 @@ import datetime as dt
 
 import pytest
 
-from tests.test_engine import DAYS, NOW, SOC, StrategyEngine, evaluate, measurements
+from tests.test_engine import (
+    DAYS, DONE_AT, DONE_VALID, NOW, SOC, StrategyEngine, evaluate, measurements,
+)
 
 WATCHDOG = "sensor.opti_balancing_watchdog"
 REMAINING = "sensor.opti_forecast_remaining_today_kwh"
@@ -142,4 +144,54 @@ def test_gate_attribute_reports_night():
     result = evaluate(states=due(**{"sun.sun": "below_horizon"}))
 
     assert result.attributes[WATCHDOG]["pv_gate"] == "nacht"
+    assert result.attributes[WATCHDOG]["pv_gate_tag"] is None
+
+
+def test_hysteresis_boundary_needs_float_tolerance():
+    # 1,75 kWh bis voll (SoC 82,5 %), Ueberschuss 3,8 - 2,4 = 1,4 kWh = 80 %;
+    # 1.75 * 0.8 ergibt in Gleitkomma 1.4000000000000001.
+    engine = StrategyEngine()
+    assert evaluate(engine, due(**{SOC: 82.5, REMAINING: 20})).states[WATCHDOG] == "pv"
+
+    later = evaluate(engine, due(**{SOC: 82.5, REMAINING: 3.8}), now=NOW + dt.timedelta(minutes=1))
+    assert later.attributes[WATCHDOG]["bedarf_bis_voll_kwh"] == 1.75
+    assert later.states[WATCHDOG] == "pv"
+
+
+def test_completed_balancing_does_not_keep_holding_on_dark_day():
+    # Abschluss heute bestaetigt, Zellspreizung haelt faellig (Cooldown 0).
+    states = due(**{
+        SOC: 98, DAYS: 0, REMAINING: 0,
+        "input_number.opti_balancing_done_soc": 97,
+        "sensor.byd_zellspreizung_ruhe": 20,
+        "input_number.opti_balancing_spreizungs_schwelle": 10,
+        "input_number.opti_balancing_bedarf_cooldown_tage": 0,
+        DONE_VALID: "on",
+        DONE_AT: (NOW - dt.timedelta(minutes=30)).isoformat(),
+    })
+    result = evaluate(states=states)
+
+    assert result.attributes[WATCHDOG]["faellig_grund"] == "spreizung"
+    assert result.states[WATCHDOG] == "aus"
+    assert result.attributes[WATCHDOG]["pv_gate"] == "zu"
+    assert result.decision_id != "balancing_pv"
+
+
+def test_short_forecast_outage_keeps_todays_hysteresis():
+    engine = StrategyEngine()
+    assert evaluate(engine, due(**{REMAINING: 20})).states[WATCHDOG] == "pv"
+
+    outage = evaluate(engine, due(**{REMAINING: "unknown"}), now=NOW + dt.timedelta(minutes=1))
+    assert outage.states[WATCHDOG] == "pv"
+    assert outage.attributes[WATCHDOG]["pv_gate_tag"] == NOW.date().isoformat()
+
+    back = evaluate(engine, due(**{REMAINING: 6.9}), now=NOW + dt.timedelta(minutes=2))
+    assert back.states[WATCHDOG] == "pv"
+
+
+def test_gate_day_is_only_recorded_for_due_balancing():
+    result = evaluate(states=due(**{DAYS: 0, REMAINING: 20}))
+
+    assert result.states[WATCHDOG] == "aus"
+    assert result.attributes[WATCHDOG]["pv_gate"] == "nicht faellig"
     assert result.attributes[WATCHDOG]["pv_gate_tag"] is None

@@ -17,8 +17,8 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   gilt ein Forecast-Gate: „pv“ nur, wenn der prognostizierte PV-Überschuss bis
   Sonnenuntergang die Energie bis 100 % deckt (ein heute per Prognose
   geöffnetes Tor hält bis 80 %, gegen Flattern). Läuft die Done-SoC-Bestätigung
-  schon, hält der Watchdog bis zum Abschluss; danach hält er bis zum Ende des
-  Haltetags nicht erneut.
+  schon, hält der Watchdog bis zum Abschluss; danach bleibt er bis zum Ende des
+  Haltetags aus, auch für Netzladen.
   Sonst wartet der Watchdog auf einen PV-Tag oder nutzt mit
   `opti_balancing_netzladen` auch tagsüber ein Netzfenster. Ohne Tagesprognose
   bleibt das bisherige Verhalten. Neues Attribut `pv_gate`.

@@ -242,3 +242,49 @@ def test_completion_on_an_earlier_day_does_not_block_new_cycle():
 
     assert result.states[WATCHDOG] == "pv"
     assert result.attributes[WATCHDOG]["pv_gate"] == "offen"
+
+
+def test_completion_lockout_does_not_fall_through_to_grid_charging():
+    states = due(**{
+        SOC: 98, DAYS: 0, REMAINING: 20, **SPREAD_DUE,
+        "input_number.opti_balancing_done_soc": 97,
+        "input_number.opti_balancing_haltezeit_h": 4,
+        "input_boolean.opti_prognose_netzladen": "off",
+        "input_boolean.opti_balancing_netzladen": "on",
+        "input_number.opti_einspeiseverguetung_ct": 8,
+        "sensor.opti_price_current_ct_kwh": 5,
+        DONE_VALID: "on", DONE_AT: (NOW - dt.timedelta(minutes=30)).isoformat(),
+    })
+    result = evaluate(states=states)
+
+    assert result.states[WATCHDOG] == "aus"
+    assert result.attributes[WATCHDOG]["grund"].startswith("Abschluss bestaetigt")
+    assert result.decision_id != "balancing_grid"
+    assert result.mode != "Akku Netzladen"
+
+
+def test_completion_lockout_reason_wins_over_blocked_grid_hint():
+    states = due(**{
+        SOC: 98, DAYS: 0, REMAINING: 0, **SPREAD_DUE,
+        "input_number.opti_balancing_done_soc": 97,
+        "input_boolean.opti_balancing_netzladen": "off",
+        "input_number.opti_einspeiseverguetung_ct": 8,
+        "sensor.opti_price_current_ct_kwh": 5,
+        DONE_VALID: "on", DONE_AT: (NOW - dt.timedelta(minutes=30)).isoformat(),
+    })
+    result = evaluate(states=states)
+
+    assert result.attributes[WATCHDOG]["grund"].startswith("Abschluss bestaetigt")
+    assert result.attributes[WATCHDOG]["pv_gate"] == "abgeschlossen"
+
+
+def test_future_completion_timestamp_does_not_lock_out():
+    states = due(**{
+        REMAINING: 20,
+        "input_number.opti_balancing_haltezeit_h": 4,
+        DONE_VALID: "on", DONE_AT: (NOW + dt.timedelta(days=7)).isoformat(),
+    })
+    result = evaluate(states=states)
+
+    assert result.states[WATCHDOG] == "pv"
+    assert result.attributes[WATCHDOG]["pv_gate"] == "offen"

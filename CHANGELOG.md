@@ -15,7 +15,9 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   Sonnenaufgang bis Sonnenuntergang das Entladen, auch wenn die Prognose den
   Vollstand nie erreichbar machte. Der Akku stand still, das Haus bezog Netzstrom. Jetzt
   gilt ein Forecast-Gate: „pv“ nur, wenn der prognostizierte PV-Überschuss bis
-  Sonnenuntergang die Energie bis 100 % deckt (Halten bis 80 % gegen Flattern).
+  Sonnenuntergang die Energie bis 100 % deckt (ein heute per Prognose
+  geöffnetes Tor hält bis 80 %, gegen Flattern). Läuft die Done-SoC-Bestätigung
+  schon, hält der Watchdog bis zum Abschluss.
   Sonst wartet der Watchdog auf einen PV-Tag oder nutzt mit
   `opti_balancing_netzladen` auch tagsüber ein Netzfenster. Ohne Tagesprognose
   bleibt das bisherige Verhalten. Neues Attribut `pv_gate`.

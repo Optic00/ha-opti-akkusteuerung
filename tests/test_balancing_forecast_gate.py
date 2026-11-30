@@ -58,7 +58,8 @@ def test_full_battery_needs_no_surplus():
     assert result.states[WATCHDOG] == "pv"
 
 
-@pytest.mark.parametrize(("remaining", "held"), [(6.9, True), (5.9, False)])
+# 6,4 kWh Rest - 2,4 kWh Last = 4,0 kWh, exakt 80 % von 5 kWh.
+@pytest.mark.parametrize(("remaining", "held"), [(6.9, True), (6.4, True), (5.9, False)])
 def test_open_gate_holds_down_to_eighty_percent_of_need(remaining, held):
     engine = StrategyEngine()
     assert evaluate(engine, due(**{REMAINING: 20})).states[WATCHDOG] == "pv"
@@ -75,6 +76,8 @@ def test_open_gate_holds_down_to_eighty_percent_of_need(remaining, held):
 def test_closed_gate_uses_free_grid_window_during_the_day_when_allowed():
     states = due(**{
         REMAINING: 2,
+        # Allgemeines Negativpreis-Laden aus, damit der Balancing-Zweig entscheidet.
+        "input_boolean.opti_prognose_netzladen": "off",
         "input_boolean.opti_balancing_netzladen": "on",
         "input_number.opti_einspeiseverguetung_ct": 8,
         "sensor.opti_price_current_ct_kwh": -1,
@@ -83,11 +86,14 @@ def test_closed_gate_uses_free_grid_window_during_the_day_when_allowed():
 
     assert result.states[WATCHDOG] == "netz"
     assert result.attributes[WATCHDOG]["grund"].startswith("Gratis-Netz")
+    assert result.decision_id == "balancing_grid"
+    assert result.mode == "Akku Netzladen"
 
 
 def test_closed_gate_never_charges_from_grid_without_balancing_grid_switch():
     states = due(**{
         REMAINING: 2,
+        "input_boolean.opti_prognose_netzladen": "off",
         "input_boolean.opti_balancing_netzladen": "off",
         "input_number.opti_einspeiseverguetung_ct": 8,
         "sensor.opti_price_current_ct_kwh": -1,
@@ -96,3 +102,44 @@ def test_closed_gate_never_charges_from_grid_without_balancing_grid_switch():
 
     assert result.states[WATCHDOG] == "aus"
     assert result.attributes[WATCHDOG]["grund"].startswith("Netz-Balancing gesperrt")
+    assert result.decision_id != "balancing_grid"
+    assert result.mode != "Akku Netzladen"
+
+
+def test_running_done_confirmation_is_not_aborted_by_closing_forecast():
+    # SoC 99 % liegt ueber dem Done-SoC 98,5 %: die 30-Minuten-Bestaetigung laeuft.
+    engine = StrategyEngine()
+    states = due(**{SOC: 99, "input_number.opti_balancing_done_soc": 98.5, REMAINING: 20})
+    assert evaluate(engine, states).states[WATCHDOG] == "pv"
+
+    later = evaluate(engine, {**states, REMAINING: 0}, now=NOW + dt.timedelta(minutes=1))
+    assert later.states[WATCHDOG] == "pv"
+    assert later.attributes[WATCHDOG]["pv_gate"] == "halten (Abschluss laeuft)"
+    assert later.decision_id == "balancing_pv"
+
+
+def test_fallback_pv_without_forecast_does_not_unlock_hysteresis():
+    engine = StrategyEngine()
+    assert evaluate(engine, due(**{REMAINING: "unavailable"})).states[WATCHDOG] == "pv"
+
+    later = evaluate(engine, due(**{REMAINING: 6.9}), now=NOW + dt.timedelta(minutes=1))
+    assert later.states[WATCHDOG] == "aus"
+    assert later.attributes[WATCHDOG]["pv_gate"] == "zu"
+
+
+def test_gate_opened_yesterday_does_not_unlock_hysteresis_today():
+    engine = StrategyEngine()
+    first = evaluate(engine, due(**{REMAINING: 20}))
+    assert first.states[WATCHDOG] == "pv"
+    assert first.attributes[WATCHDOG]["pv_gate_tag"] == NOW.date().isoformat()
+
+    tomorrow = NOW + dt.timedelta(days=1)
+    result = evaluate(engine, due(**{REMAINING: 6.9}), now=tomorrow)
+    assert result.states[WATCHDOG] == "aus"
+
+
+def test_gate_attribute_reports_night():
+    result = evaluate(states=due(**{"sun.sun": "below_horizon"}))
+
+    assert result.attributes[WATCHDOG]["pv_gate"] == "nacht"
+    assert result.attributes[WATCHDOG]["pv_gate_tag"] is None

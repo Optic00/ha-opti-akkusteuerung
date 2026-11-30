@@ -6,7 +6,8 @@ import datetime as dt
 import pytest
 
 from tests.test_engine import (
-    DAYS, DONE_AT, DONE_VALID, NOW, SOC, StrategyEngine, evaluate, measurements,
+    DAYS, DONE_AT, DONE_VALID, NOW, POWER, SOC, StrategyEngine, evaluate, measurements,
+    solar_attrs,
 )
 
 WATCHDOG = "sensor.opti_balancing_watchdog"
@@ -255,12 +256,16 @@ def test_completion_lockout_does_not_fall_through_to_grid_charging():
         "sensor.opti_price_current_ct_kwh": 5,
         DONE_VALID: "on", DONE_AT: (NOW - dt.timedelta(minutes=30)).isoformat(),
     })
-    result = evaluate(states=states)
+    # Gueltige flache Preisreihe: Preisniveau NORMAL, damit das Haltefenster greift.
+    attributes = solar_attrs()
+    attributes["sensor.opti_price_series"] = {"today": [5] * 24, "tomorrow": [5] * 24}
+    result = evaluate(states=states, attributes=attributes)
 
     assert result.states[WATCHDOG] == "aus"
     assert result.attributes[WATCHDOG]["grund"].startswith("Abschluss bestaetigt")
-    assert result.decision_id != "balancing_grid"
-    assert result.mode != "Akku Netzladen"
+    assert result.decision_id == "balancing_hold"
+    assert result.mode == "Akku nur Laden"
+    assert float(result.states[POWER]) == 200
 
 
 def test_completion_lockout_reason_wins_over_blocked_grid_hint():

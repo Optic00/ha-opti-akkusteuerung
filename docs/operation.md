@@ -424,14 +424,15 @@ PV-Überschuss bis Sonnenuntergang (`pv_surplus_kwh` von
 die Energie bis 100 Prozent (`needed_full_kwh`) decken. Hat die Prognose das
 Tor heute geöffnet, bleibt es bis 80 Prozent dieses Bedarfs offen, damit
 Prognose-Updates nicht flattern. Ein kurzer Prognoseausfall behält diesen Tag. Liegt der SoC
-bereits über dem Done-SoC und ist heute noch kein Abschluss bestätigt (die
-30-Minuten-Bestätigung läuft), hält der Watchdog unabhängig von der Prognose,
-damit der Abschluss nicht abbricht. An dunklen Tagen bleibt der
+bereits über dem Done-SoC (die 30-Minuten-Bestätigung läuft), hält der
+Watchdog unabhängig von der Prognose, damit der Abschluss nicht abbricht. Nach
+einem bestätigten Abschluss hält er bis zum Ende des Haltetags nicht erneut für
+PV-Vollladung, auch wenn eine hohe Zellspreizung ihn weiter fällig hält. An dunklen Tagen bleibt der
 Watchdog „aus“ (Grund „warte auf PV-Tag“), die übrige Strategie darf entladen, und mit eingeschaltetem
 `input_boolean.opti_balancing_netzladen` nutzt der Watchdog auch tagsüber ein
 Netzfenster nach denselben Regeln wie nachts. Fehlt die Tagesprognose, hält er
 wie bisher ohne Tor. Das Attribut `pv_gate` zeigt `offen`, `zu`,
-`halten (Abschluss laeuft)`, `keine Prognose`, `nicht faellig` oder nachts
+`halten (Abschluss laeuft)`, `abgeschlossen`, `keine Prognose`, `nicht faellig` oder nachts
 `nacht`; `pv_gate_tag` nennt den Tag, an dem die Prognose das Tor geöffnet hat.
 Mit einer konfigurierten positiven Mindestladeleistung kann „Akku nur Laden“
 weiterhin etwas Netzstrom ziehen.

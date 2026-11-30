@@ -173,7 +173,7 @@ def test_completed_balancing_does_not_keep_holding_on_dark_day():
 
     assert result.attributes[WATCHDOG]["faellig_grund"] == "spreizung"
     assert result.states[WATCHDOG] == "aus"
-    assert result.attributes[WATCHDOG]["pv_gate"] == "zu"
+    assert result.attributes[WATCHDOG]["pv_gate"] == "abgeschlossen"
     assert result.decision_id != "balancing_pv"
 
 
@@ -195,3 +195,50 @@ def test_gate_day_is_only_recorded_for_due_balancing():
     assert result.states[WATCHDOG] == "aus"
     assert result.attributes[WATCHDOG]["pv_gate"] == "nicht faellig"
     assert result.attributes[WATCHDOG]["pv_gate_tag"] is None
+
+
+SPREAD_DUE = {
+    "sensor.byd_zellspreizung_ruhe": 20,
+    "input_number.opti_balancing_spreizungs_schwelle": 10,
+    "input_number.opti_balancing_bedarf_cooldown_tage": 0,
+}
+
+
+def test_overnight_completion_blocks_pv_hold_through_end_of_hold_day():
+    # Abschluss 23:50 Uhr am Vortag, 6 h Haltezeit: Sperre bis Ende des Folgetags.
+    done_at = (NOW - dt.timedelta(days=1)).replace(hour=23, minute=50)
+    states = due(**{
+        SOC: 99, DAYS: 0, REMAINING: 0, **SPREAD_DUE,
+        "input_number.opti_balancing_done_soc": 98.5,
+        "input_number.opti_balancing_haltezeit_h": 6,
+        DONE_VALID: "on", DONE_AT: done_at.isoformat(),
+    })
+    result = evaluate(states=states)
+
+    assert result.states[WATCHDOG] == "aus"
+    assert result.attributes[WATCHDOG]["pv_gate"] == "abgeschlossen"
+    assert result.decision_id != "balancing_pv"
+
+
+def test_completion_at_full_soc_does_not_reopen_gate_with_zero_need():
+    states = due(**{
+        SOC: 100, DAYS: 0, REMAINING: 0, **SPREAD_DUE,
+        "input_number.opti_balancing_done_soc": 100,
+        DONE_VALID: "on", DONE_AT: (NOW - dt.timedelta(minutes=5)).isoformat(),
+    })
+    result = evaluate(states=states)
+
+    assert result.attributes[WATCHDOG]["bedarf_bis_voll_kwh"] == 0
+    assert result.states[WATCHDOG] == "aus"
+    assert result.decision_id != "balancing_pv"
+
+
+def test_completion_on_an_earlier_day_does_not_block_new_cycle():
+    states = due(**{
+        REMAINING: 20,
+        DONE_VALID: "on", DONE_AT: (NOW - dt.timedelta(days=8)).isoformat(),
+    })
+    result = evaluate(states=states)
+
+    assert result.states[WATCHDOG] == "pv"
+    assert result.attributes[WATCHDOG]["pv_gate"] == "offen"

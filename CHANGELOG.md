@@ -24,6 +24,16 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   Tagesprognose bleibt das bisherige Verhalten. Fällt eine konfigurierte Prognose
   aus oder fehlt der Sonnenuntergang, bleibt das Tor zu; ein heute schon
   geöffnetes Tor hält weiter. Neues Attribut `pv_gate`.
+- **Wintermodus hält teure Stunden nicht mehr an der Peak-Leiter vorbei (#222).**
+  Bei schwacher PV-Prognose für heute und morgen sperrte „SOC<80 Wintermodus“
+  das Entladen auch in teuren Stunden, sobald der SoC unter der Reserve für die
+  sehr teuren Stunden lag. Die Prüfung der Peak-Leiter, ob diese späteren
+  Stunden um mindestens den Halte-Abstand teurer sind, entfiel dabei. Bei aktiver
+  Peak-Reserve hält der Wintermodus teure Stunden jetzt nur noch, wenn der
+  Halte-Abstand erreicht ist, die Extrempreis-Reserve hält oder der aktuelle
+  Preis fehlt. Sonst entscheiden die folgenden Zweige wie ohne Wintermodus.
+  Ohne aktive Peak-Reserve und in normalen und günstigeren Stunden ändert sich
+  nichts.
 
 ## [2026.11-beta11] - 2026-11-28
 

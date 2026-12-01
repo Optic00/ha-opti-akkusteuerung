@@ -20,8 +20,10 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   schon, hält der Watchdog bis zum Abschluss; danach bleibt er bis zum Ende des
   Haltetags aus, auch für Netzladen.
   Sonst wartet der Watchdog auf einen PV-Tag oder nutzt mit
-  `opti_balancing_netzladen` auch tagsüber ein Netzfenster. Ohne Tagesprognose
-  bleibt das bisherige Verhalten. Neues Attribut `pv_gate`.
+  `opti_balancing_netzladen` auch tagsüber ein Netzfenster. Ohne konfigurierte
+  Tagesprognose bleibt das bisherige Verhalten. Fällt eine konfigurierte Prognose
+  aus oder fehlt der Sonnenuntergang, bleibt das Tor zu; ein heute schon
+  geöffnetes Tor hält weiter. Neues Attribut `pv_gate`.
 
 ## [2026.11-beta11] - 2026-11-28
 

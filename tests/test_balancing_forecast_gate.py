@@ -55,6 +55,56 @@ def test_missing_forecast_keeps_previous_ungated_behaviour(bad):
     assert result.decision_id == "balancing_pv"
 
 
+CONFIGURED = "input_boolean.opti_forecast_konfiguriert"
+
+
+@pytest.mark.parametrize("bad", ["unavailable", "unknown"])
+def test_failed_configured_forecast_keeps_the_gate_closed(bad):
+    """A configured forecast that fails must not bring back the all-day hold."""
+    result = evaluate(states=due(**{CONFIGURED: "on", REMAINING: bad}))
+
+    assert result.states[WATCHDOG] == "aus"
+    assert result.attributes[WATCHDOG]["pv_gate"] == "Prognose ausgefallen, zu"
+    assert result.decision_id != "balancing_pv"
+    assert result.states["sensor.opti_strategie_vorschau"] == result.mode
+
+
+def test_missing_sunset_keeps_a_configured_gate_closed():
+    attrs = solar_attrs()
+    attrs["sun.sun"] = {k: v for k, v in attrs["sun.sun"].items() if k != "next_setting"}
+    # 6 kWh would open the gate with a known sunset (see the 80 % test).
+    result = evaluate(states=due(**{CONFIGURED: "on", REMAINING: 20}), attributes=attrs)
+
+    assert result.states[WATCHDOG] == "aus"
+    assert result.decision_id != "balancing_pv"
+
+
+def test_failed_forecast_bridges_a_gate_opened_today():
+    engine = StrategyEngine()
+    opened = evaluate(engine, due(**{CONFIGURED: "on", REMAINING: 20}))
+    assert opened.states[WATCHDOG] == "pv"
+
+    later = evaluate(engine, due(**{CONFIGURED: "on", REMAINING: "unavailable"}),
+                     now=NOW + dt.timedelta(minutes=1))
+    assert later.states[WATCHDOG] == "pv"
+    assert later.attributes[WATCHDOG]["pv_gate"] == "Prognose ausgefallen, offen"
+    assert later.attributes[WATCHDOG]["grund"].endswith("Prognose ausgefallen)")
+    assert later.decision_id == "balancing_pv"
+
+    # The bridge ends with the day: next morning the failed forecast keeps the gate closed.
+    next_day = NOW + dt.timedelta(days=1)
+    tomorrow = evaluate(engine, due(**{CONFIGURED: "on", REMAINING: "unavailable"}),
+                        attributes=solar_attrs(next_day), now=next_day)
+    assert tomorrow.states[WATCHDOG] == "aus"
+    assert tomorrow.decision_id != "balancing_pv"
+
+
+def test_configured_forecast_with_valid_data_still_opens():
+    result = evaluate(states=due(**{CONFIGURED: "on", REMAINING: 20}))
+
+    assert (result.decision_id, result.mode) == ("balancing_pv", "Akku nur Laden")
+
+
 def test_full_battery_needs_no_surplus():
     result = evaluate(states=due(**{SOC: 100, REMAINING: 0}))
 

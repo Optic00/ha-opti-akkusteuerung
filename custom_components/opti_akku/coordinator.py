@@ -1191,6 +1191,10 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         score_opt_in = captured_options.get("demand_forecast", {}).get("house_includes_ev") is True
         score_load_error = None
         states["input_boolean.opti_score_house_includes_ev"] = "on" if score_opt_in else "off"
+        # Balancing-PV-Tor: eine konfigurierte, aber ausgefallene Prognose haelt das Tor zu.
+        states["input_boolean.opti_forecast_konfiguriert"] = (
+            "on" if input_options.get("sources", {}).get("forecast_remaining") else "off"
+        )
         if score_opt_in:
             nonlegacy = captured_options.get("plant_mode", "legacy") != "legacy"
             states["sensor.opti_forecast_house_min_load_w"] = (

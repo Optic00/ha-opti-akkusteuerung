@@ -23,6 +23,22 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **Balancing-Watchdog hält an dunklen Tagen nicht mehr den ganzen Tag „nur Laden“.**
+  Die PV-Vollladung fürs Balancing sperrte bisher an jedem fälligen Tag von
+  Sonnenaufgang bis Sonnenuntergang das Entladen, auch wenn die Prognose den
+  Vollstand nie erreichbar machte. Der Akku stand still, das Haus bezog Netzstrom. Jetzt
+  gilt ein Forecast-Gate: „pv“ nur, wenn der prognostizierte PV-Überschuss bis
+  Sonnenuntergang die Energie bis 100 % deckt (ein heute per Prognose
+  geöffnetes Tor hält bis 80 %, gegen Flattern). Läuft die Done-SoC-Bestätigung
+  schon, hält der Watchdog bis zum Abschluss; danach bleibt er bis zum Ende des
+  Haltetags aus, auch für Netzladen.
+  Sonst wartet der Watchdog auf einen PV-Tag oder nutzt mit
+  `opti_balancing_netzladen` auch tagsüber ein Netzfenster. Ohne konfigurierte
+  Tagesprognose bleibt das bisherige Verhalten. Fällt eine konfigurierte Prognose
+  aus oder fehlt der Sonnenuntergang, bleibt das Tor zu; ein heute schon
+  geöffnetes Tor hält weiter. Ab Intervall plus Karenz Tagen gilt der Zyklus als
+  überfällig und hält wieder ohne Tor, damit dunkle Wochen das Balancing nicht
+  unbegrenzt aufschieben. Neues Attribut `pv_gate`.
 - **Wintermodus hält teure Stunden nicht mehr an der Peak-Leiter vorbei (#222).**
   Bei schwacher PV-Prognose für heute und morgen sperrte „SOC<80 Wintermodus“
   das Entladen auch in teuren Stunden, sobald der SoC unter der Reserve für die

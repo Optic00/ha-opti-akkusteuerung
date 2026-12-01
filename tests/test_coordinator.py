@@ -7114,3 +7114,23 @@ async def test_ambitious_precharge_without_forecast_or_with_invalid_curve(coordi
     assert kwargs["pv_source_status"] == "stale"
     # An unreadable charge curve blocks charging, as in the command path.
     assert kwargs["charge_power"](20) == 0.0
+
+
+@pytest.mark.parametrize(("configured", "expected"), [(True, "on"), (False, "off")])
+async def test_balancing_gate_knows_whether_a_forecast_is_configured(coordinator, hass, entry, configured, expected):
+    """#266: only a configured forecast closes the PV gate when it fails."""
+    sources = {k: v for k, v in entry.options.get("sources", {}).items() if k != "forecast_remaining"}
+    if configured:
+        hass.states.async_set("sensor.remaining_today", "unavailable", {})
+        sources["forecast_remaining"] = "sensor.remaining_today"
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "sources": sources})
+    seen = {}
+    evaluate = coordinator.engine.evaluate
+
+    def spy(states, attributes, at):
+        seen["flag"] = states.get("input_boolean.opti_forecast_konfiguriert")
+        return evaluate(states, attributes, at)
+
+    with patch.object(coordinator.engine, "evaluate", side_effect=spy):
+        await coordinator._async_update_data()
+    assert seen["flag"] == expected

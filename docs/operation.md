@@ -417,6 +417,32 @@ bleibt davon unberührt.
 Ein fälliger Balancing-Zyklus hat weiterhin Vorrang und darf den Akku gezielt
 bis 100 Prozent laden.
 
+Tagsüber hält der Balancing-Watchdog „Akku nur Laden“ (PV-Vollladung) nur, wenn
+die PV-Prognose den Vollstand erreichbar macht: Der prognostizierte
+PV-Überschuss bis Sonnenuntergang (`pv_surplus_kwh` von
+`sensor.opti_forecast_score`, mit dem eingestellten Prognose-Optimismus) muss
+die Energie bis 100 Prozent (`needed_full_kwh`) decken. Hat die Prognose das
+Tor heute geöffnet, bleibt es bis 80 Prozent dieses Bedarfs offen, damit
+Prognose-Updates nicht flattern. Ein kurzer Prognoseausfall behält diesen Tag. Liegt der SoC
+bereits über dem Done-SoC (die 30-Minuten-Bestätigung läuft), hält der
+Watchdog unabhängig von der Prognose, damit der Abschluss nicht abbricht. Nach
+einem bestätigten Abschluss bleibt er bis zum Ende des Haltetags „aus“ (weder
+PV-Vollladung noch Netzladen), auch wenn eine hohe Zellspreizung ihn weiter
+fällig hält. An dunklen Tagen bleibt der
+Watchdog „aus“ (Grund „warte auf PV-Tag“), die übrige Strategie darf entladen, und mit eingeschaltetem
+`input_boolean.opti_balancing_netzladen` nutzt der Watchdog auch tagsüber ein
+Netzfenster nach denselben Regeln wie nachts. Ist keine Tagesprognose
+konfiguriert, hält er wie bisher ohne Tor. Fällt eine konfigurierte Prognose aus
+oder fehlt der Sonnenuntergang, bleibt das Tor zu; nur ein heute schon
+geöffnetes Tor hält weiter. Ab Intervall plus Karenz Tagen ist der Zyklus
+überfällig: Dann hält der Watchdog tagsüber wieder ohne Tor, damit der Abschluss
+nicht unbegrenzt aufgeschoben wird. Das Attribut `pv_gate` zeigt `offen`, `zu`, `ueberfaellig`,
+`halten (Abschluss laeuft)`, `abgeschlossen`, `keine Prognose`,
+`Prognose ausgefallen, offen`, `Prognose ausgefallen, zu`, `nicht faellig` oder nachts
+`nacht`; `pv_gate_tag` nennt den Tag, an dem die Prognose das Tor geöffnet hat.
+Mit einer konfigurierten positiven Mindestladeleistung kann „Akku nur Laden“
+weiterhin etwas Netzstrom ziehen.
+
 Die optionale **Balancing-Haltezeit** (`input_number.opti_balancing_haltezeit_h`)
 verhindert danach ein sofortiges Entladen durch den Ladedeckel. Standard ist
 0 Stunden (aus); einstellbar sind bis zu 6 Stunden in Schritten von 0,5 Stunden.

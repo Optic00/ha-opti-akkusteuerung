@@ -460,7 +460,11 @@ strategy:
       - condition: numeric_state
         entity_id: sensor.opti_forecast_score_tomorrow
         below: 3
-      - alias: Aktuelles Preisniveau VERY_CHEAP bis EXPENSIVE
+      # Issue #222: Bei aktiver Peak-Reserve entscheiden L2/L3 die
+      # EXPENSIVE-Slots (L3 mit Halte-Spread). Sonst hielte der Wintermodus
+      # dort jede Ladung unter der VE-Reserve, auch wenn die kommenden
+      # VE-Slots kaum teurer sind.
+      - alias: Aktuelles Preisniveau VERY_CHEAP bis NORMAL, EXPENSIVE nur ohne aktive Peak-Reserve
         condition: or
         conditions:
         - condition: state
@@ -472,9 +476,16 @@ strategy:
         - condition: state
           entity_id: sensor.opti_price_level
           state: NORMAL
-        - condition: state
-          entity_id: sensor.opti_price_level
-          state: EXPENSIVE
+        - condition: and
+          conditions:
+          - condition: state
+            entity_id: sensor.opti_price_level
+            state: EXPENSIVE
+          - condition: not
+            conditions:
+            - condition: state
+              entity_id: binary_sensor.opti_peak_reserve_aktiv
+              state: 'on'
       sequence:
       - action: input_select.select_option
         decision_id: reserve_winter

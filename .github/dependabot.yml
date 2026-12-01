@@ -20,6 +20,9 @@ updates:
     ignore:
       - dependency-name: pytest-asyncio
       - dependency-name: pytest-cov
+      # Home Assistant pinnt PyYAML exakt. Beim HA-Stack-Update beide
+      # Testdateien abgleichen und diese Ausnahme prüfen.
+      - dependency-name: PyYAML
     groups:
       home-assistant-test-stack:
         patterns:

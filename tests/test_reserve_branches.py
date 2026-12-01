@@ -68,7 +68,12 @@ def _former_branches(winter):
     ]
     _with_soc_bound(forecast, 75)
     price = next(c for c in forecast["conditions"] if c.get("condition") == "or")
-    price["conditions"] = [c for c in price["conditions"] if c.get("state") != "EXPENSIVE"]
+    # The former SOC<75 branch only knew VERY_CHEAP to NORMAL; drop the
+    # EXPENSIVE part (since #222 an and-block gated on the peak reserve).
+    price["conditions"] = [
+        c for c in price["conditions"]
+        if c.get("condition") == "state" and c.get("state") != "EXPENSIVE"
+    ]
     assert [c["state"] for c in price["conditions"]] == ["VERY_CHEAP", "CHEAP", "NORMAL"]
     forecast["sequence"][0]["decision_id"] = "reserve_forecast"
     return low, forecast
@@ -136,6 +141,88 @@ def test_forecast_reserve_cases(engines, soc, today, tomorrow, price, expected):
     assert result.decision_id == expected
     if expected == "reserve_winter":
         assert "SOC<80 Wintermodus" in result.reason
+
+
+def _issue_222(engine, soc, reserve, ve_avg, now=NOW, ve_res=55.0, **extra):
+    states = {
+        **_states(soc, "1", "1", "EXPENSIVE", "on", "Akku Dynamisch"),
+        "binary_sensor.opti_peak_reserve_aktiv": reserve,
+        "sensor.opti_peak_reserve_soc": "70",
+        "sensor.opti_price_current_ct_kwh": "50.7",
+        "input_number.opti_halte_spread_ct": "3",
+        **extra,
+    }
+    peak = {"reserve_schutz_soc": ve_res, "peak_preis_schutz_avg_ct": ve_avg}
+    attrs = {"sensor.opti_peak_reserve_soc": {k: v for k, v in peak.items() if v is not None}}
+    result = engine.evaluate(states, attrs, now)
+    # Automation and preview state must agree in the changed path.
+    assert result.states["sensor.opti_strategie_vorschau"] == result.mode, result.reason
+    return result
+
+
+WINTER = ("reserve_winter", "Akku nur Laden", "SOC<80 Wintermodus")
+DAY = NOW.replace(hour=12, minute=30)
+SURPLUS = {
+    "sun.sun": "above_horizon",
+    "input_boolean.opti_pv_ueberschuss_ladung": "on",
+    "binary_sensor.opti_ueberschuss_ac_aktiv": "on",
+}
+
+
+@pytest.mark.parametrize(
+    "soc,reserve,ve_avg,extra,expected",
+    [
+        # Without an active reserve the winter hold stays (also unknown: fail-safe).
+        (50, "off", 52.0, {}, WINTER),
+        (50, "unknown", 52.0, {}, WINTER),
+        (50, "unavailable", 52.0, {}, WINTER),
+        # Active reserve, VE slots at least the hold spread dearer: still held.
+        (50, "on", 55.0, {}, WINTER),
+        # Extreme-price hold due: still held although the spread is small.
+        (50, "on", 52.0, {"binary_sensor.opti_extreme_price_hold": "on"}, WINTER),
+        # Missing current price: held (fail-closed).
+        (50, "on", 52.0, {"sensor.opti_price_current_ct_kwh": "unavailable"}, WINTER),
+        # Missing or invalid VE data: held (fail-closed).
+        (50, "on", None, {}, WINTER),
+        (50, "on", float("nan"), {}, WINTER),
+        (50, "on", float("-inf"), {}, WINTER),
+        # Spread exactly at the hold spread despite float rounding: held.
+        (50, "on", 32.3, {"sensor.opti_price_current_ct_kwh": "29.3"}, WINTER),
+        # Above the VE reserve L2 decides, as before.
+        (60, "on", 55.0, {}, ("peak_l2", "Akku nur Entladen", "Peak-Leiter L2")),
+        # Issue #222: VE slots barely dearer -> released.
+        (49, "on", 52.0, {}, ("default", "Akku Dynamisch", "Default")),
+    ],
+)
+def test_winter_holds_expensive_slots_only_when_a_hold_is_due(
+    engines, soc, reserve, ve_avg, extra, expected
+):
+    """Issue #222: the winter hold skips EXPENSIVE slots only when L3 and the
+    extreme-price hold would release them as well."""
+    result = _issue_222(engines[0], soc, reserve, ve_avg, **extra)
+    decision, mode, label = expected
+    assert (result.decision_id, result.mode) == (decision, mode), result.reason
+    assert result.reason.startswith(label), result.reason
+
+
+def test_winter_holds_without_reserve_soc(engines):
+    """A missing VE reserve SoC keeps the winter hold (fail-closed)."""
+    result = _issue_222(engines[0], 49, "on", 52.0, ve_res=None)
+    decision, mode, label = WINTER
+    assert (result.decision_id, result.mode) == (decision, mode), result.reason
+    assert result.reason.startswith(label), result.reason
+
+
+@pytest.mark.parametrize(
+    "ve_avg,expected",
+    [(55.0, WINTER), (52.0, ("surplus_ac", "Akku Dynamisch", "AC Ueberschuss"))],
+)
+def test_daytime_surplus_keeps_the_former_order(engines, ve_avg, expected):
+    """A due hold still wins before PV surplus; without one surplus charges."""
+    result = _issue_222(engines[0], 49, "on", ve_avg, now=DAY, **SURPLUS)
+    decision, mode, label = expected
+    assert (result.decision_id, result.mode) == (decision, mode), result.reason
+    assert result.reason.startswith(label), result.reason
 
 
 @pytest.mark.parametrize("soc,price", [(50, "VERY_EXPENSIVE"), (80, "NORMAL")])

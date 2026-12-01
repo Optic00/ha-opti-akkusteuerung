@@ -6944,7 +6944,8 @@ async def test_standby_reserve_failure_keeps_the_strategy_decision(coordinator, 
 AMBITIOUS_OPTION = {"enabled": True, "risk_accepted": True, "quantile": "p10", "min_gain_ct": 2.0}
 AMBITIOUS_PLAN = {"status": "active", "active": True, "action": "charge", "target_soc": 70.0,
                   "charge_price_ct": 20.0, "first_at": "2026-11-15T01:00:00+00:00",
-                  "sunrise": "2026-11-15T06:40:00+00:00", "slots": ["2026-11-15T01:00:00+00:00"]}
+                  "sunrise": "2026-11-15T06:40:00+00:00", "slots": ["2026-11-15T01:00:00+00:00"],
+                  "expected_grid_kwh": 2.0}
 
 
 def set_ambitious_precharge(coordinator, hass, option=AMBITIOUS_OPTION):
@@ -7024,6 +7025,33 @@ async def test_ambitious_precharge_hold_and_standby_window(coordinator, hass):
         data, _planned = await run_ambitious_cycle(coordinator, standby_evaluation(soc=3), planned_only)
     assert data["decision_id"] == "standby_reserve"
     assert data["standby_reserve"]["grid_charge"]["kind"] == "ambitious_precharge"
+    # #264: a pure hold plan without grid energy keeps no inverter awake.
+    hold_only = {**planned_only, "expected_grid_kwh": 0.0}
+    with patch("custom_components.opti_akku.coordinator.next_grid_charge", return_value={"status": "none"}):
+        data, _planned = await run_ambitious_cycle(coordinator, standby_evaluation(soc=3), hold_only)
+    assert data["decision_id"] != "standby_reserve"
+
+
+@pytest.mark.parametrize(("decision", "taken_over", "min_charge"), [
+    ("reserve_winter", True, 0), ("extreme_peak_hold", True, 0), ("minimum_soc", False, 500)])
+async def test_ambitious_hold_on_unchanged_charge_only_zeroes_the_minimum(
+        coordinator, hass, decision, taken_over, min_charge):
+    """#264: a hold on a base 'Akku nur Laden' must not pull grid power via min_charge_w.
+
+    The MinSOC floor keeps its decision and its own minimum charge power.
+    """
+    from custom_components.opti_akku.engine import Evaluation
+
+    set_ambitious_precharge(coordinator, hass)
+    coordinator.settings["input_number.akkusteuerung_min_ladestaerke"] = 500
+    base = standby_evaluation("Akku nur Laden", soc=60)
+    evaluation = Evaluation(base.states, {}, "Akku nur Laden", "Basis", {}, decision_id=decision)
+    hold = {**AMBITIOUS_PLAN, "action": "hold"}
+    data, _planned = await run_ambitious_cycle(coordinator, evaluation, hold)
+    command, params = coordinator.device.async_apply.await_args.args[:2]
+    assert command == "Akku nur Laden"
+    assert data["decision_id"] == ("ambitious_precharge" if taken_over else decision)
+    assert params["min_charge_w"] == min_charge
 
 
 async def test_ambitious_precharge_yields_to_protective_decisions(coordinator, hass):

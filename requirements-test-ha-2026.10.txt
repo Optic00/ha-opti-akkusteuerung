@@ -4,9 +4,9 @@ pytest-asyncio==1.4.0
 pytest-cov==7.1.0
 pytest-xdist==3.8.0
 mypy==2.4.1
-modbus-connection[tmodbus]==4.12.7
+modbus-connection[tmodbus]==4.12.8
 tmodbus==1.1.0
 PyYAML==6.0.3
-ruff==0.17.3
+ruff==0.17.6
 # HA Modbus imports its legacy client during collection, before dependency setup.
-pymodbus==3.16.1
+pymodbus==3.16.2

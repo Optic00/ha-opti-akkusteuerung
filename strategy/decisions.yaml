@@ -460,7 +460,12 @@ strategy:
       - condition: numeric_state
         entity_id: sensor.opti_forecast_score_tomorrow
         below: 3
-      - alias: Aktuelles Preisniveau VERY_CHEAP bis EXPENSIVE
+      # Issue #222: Bei aktiver Peak-Reserve haelt der Wintermodus EXPENSIVE-Slots
+      # nur, wenn auch L3 (Halte-Spread) oder die Extrempreis-Reserve halten
+      # wuerden. Sonst hielte er jede Ladung unter der VE-Reserve, auch wenn die
+      # kommenden VE-Slots kaum teurer sind. Freigabe nur bei sicher kleinerem
+      # Spread (auf 0,001 ct gerundet); fehlende oder ungueltige Werte halten.
+      - alias: Aktuelles Preisniveau VERY_CHEAP bis NORMAL, EXPENSIVE nur mit faelligem Halten
         condition: or
         conditions:
         - condition: state
@@ -472,9 +477,28 @@ strategy:
         - condition: state
           entity_id: sensor.opti_price_level
           state: NORMAL
-        - condition: state
-          entity_id: sensor.opti_price_level
-          state: EXPENSIVE
+        - condition: and
+          conditions:
+          - condition: state
+            entity_id: sensor.opti_price_level
+            state: EXPENSIVE
+          - condition: or
+            conditions:
+            - condition: not
+              conditions:
+              - condition: state
+                entity_id: binary_sensor.opti_peak_reserve_aktiv
+                state: 'on'
+            - condition: state
+              entity_id: binary_sensor.opti_extreme_price_hold
+              state: 'on'
+            - condition: template
+              value_template: '{% set ve_avg = state_attr(''sensor.opti_peak_reserve_soc'', ''peak_preis_schutz_avg_ct'')
+                | float(none) %} {% set cur = states(''sensor.opti_price_current_ct_kwh'') | float(none) %}
+                {% set halte_spread = states(''input_number.opti_halte_spread_ct'') | float(3) %} {{ ve_avg
+                is none or cur is none or not is_number(ve_avg) or not is_number(cur) or not is_number(state_attr(''sensor.opti_peak_reserve_soc'',
+                ''reserve_schutz_soc''))
+                or not ((ve_avg - cur) | round(3) < halte_spread) }}'
       sequence:
       - action: input_select.select_option
         decision_id: reserve_winter

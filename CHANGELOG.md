@@ -10,6 +10,10 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **Huawei: „Akku nur Laden“ folgt der berechneten Ladeleistung.** Wie bei SMA
+  begrenzt jetzt auch bei Huawei die Ladeleistung der Strategie das Laden in
+  „Akku nur Laden“, etwa die Temperaturdrossel oder die 200 W im
+  Balancing-Haltefenster. Bisher lud Huawei dort mit der Maximalleistung.
 - **Wintermodus hält teure Stunden nicht mehr an der Peak-Leiter vorbei (#222).**
   Bei schwacher PV-Prognose für heute und morgen sperrte „SOC<80 Wintermodus“
   das Entladen auch in teuren Stunden, sobald der SoC unter der Reserve für die

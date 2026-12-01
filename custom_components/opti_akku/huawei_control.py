@@ -288,7 +288,9 @@ class HuaweiController:
         discharge = min(
             param("max_discharge_w"), self._number(self._state("discharge_limit").attributes["max"])
         )
-        if mode in (DYNAMIC, GRID_CHARGE):
+        # Like the SMA charge window: 'nur Laden' also follows the strategy's
+        # charge power (temperature throttle, balancing taper).
+        if mode in (DYNAMIC, GRID_CHARGE, ONLY_CHARGE):
             charge = min(charge, param("charge_power_w"))
         if mode == FAST_CHARGE:
             charge = min(charge, param("charge_setpoint_w"))

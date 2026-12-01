@@ -384,8 +384,11 @@ def test_hold_blocks_discharging():
     result = ap.apply(evaluation("peak_l3", "Akku Pause"), HOLD, eligible=True, timezone=TZ)
     assert result.mode == "Akku nur Laden"
     assert result.reason == "Ehrgeiziges Vorladen: Akku hält 70.5 % für den Tag"
-    holding = evaluation("default", "Akku nur Laden")
-    assert ap.apply(holding, HOLD, eligible=True, timezone=TZ) is holding
+    # #264: an unchanged 'nur Laden' is taken over, so the minimum charge power is zeroed.
+    holding = ap.apply(evaluation("default", "Akku nur Laden"), HOLD, eligible=True, timezone=TZ)
+    assert (holding.decision_id, holding.mode) == ("ambitious_precharge", "Akku nur Laden")
+    floor = evaluation("minimum_soc", "Akku nur Laden")
+    assert ap.apply(floor, HOLD, eligible=True, timezone=TZ) is floor
 
 
 def test_inactive_plan_or_ineligible_keeps_the_decision():
@@ -400,7 +403,7 @@ def test_inactive_plan_or_ineligible_keeps_the_decision():
 
 def test_standby_window_adds_the_planned_charge():
     report = {"status": "planned", "first_at": local(15, 1).isoformat(),
-              "sunrise": local(15, 7, 40).isoformat()}
+              "sunrise": local(15, 7, 40).isoformat(), "expected_grid_kwh": 2.5}
     window = ap.standby_window(report, {"status": "none"})
     assert window == {"status": "planned", "at": local(15, 1).isoformat(),
                       "kind": "ambitious_precharge", "sunrise": local(15, 7, 40).isoformat()}
@@ -409,6 +412,9 @@ def test_standby_window_adds_the_planned_charge():
     assert ap.standby_window({"status": "not_worth_it"}, {"status": "none"}) == {"status": "none"}
     late = {**report, "first_at": local(15, 8).isoformat()}
     assert ap.standby_window(late, {"status": "none"}) == {"status": "none"}
+    # #264: a pure hold plan (0 kWh) does not keep the inverter awake.
+    for grid in (0.0, None, "x"):
+        assert ap.standby_window({**report, "expected_grid_kwh": grid}, {"status": "none"}) == {"status": "none"}
 
 
 

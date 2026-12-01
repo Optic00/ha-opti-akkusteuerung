@@ -10,6 +10,11 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **Ehrgeiziges Vorladen: zwei Steuerfehler aus #264.** Hält der Plan einen Akku,
+  der schon auf „Akku nur Laden“ steht, übernimmt er jetzt die Entscheidung, damit
+  eine konfigurierte Mindestladeleistung keinen Netzstrom zieht (außer bei
+  aktivem MinSOC-Schutz). Ein reiner Halteplan ohne Netzenergie hält den SMA-Wechselrichter
+  nicht mehr über die Standby-Reserve wach.
 - **Wintermodus hält teure Stunden nicht mehr an der Peak-Leiter vorbei (#222).**
   Bei schwacher PV-Prognose für heute und morgen sperrte „SOC<80 Wintermodus“
   das Entladen auch in teuren Stunden, sobald der SoC unter der Reserve für die

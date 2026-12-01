@@ -473,7 +473,11 @@ def apply(result: Any, report: Mapping[str, Any], *, eligible: bool, timezone: t
         return result
     charge = report.get("action") == "charge"
     mode = GRID_CHARGE_MODE if charge else HOLD_MODE
-    if getattr(result, "mode", None) == mode:
+    if getattr(result, "mode", None) == mode and (
+            charge or getattr(result, "decision_id", None) == "minimum_soc"):
+        # #264: a hold on an unchanged 'nur Laden' still takes over the decision,
+        # so the coordinator zeroes the minimum charge power. The MinSOC floor
+        # keeps its own charge minimum.
         return result
     if charge:
         reason = (f"Ehrgeiziges Vorladen (bis {report.get('target_soc'):g} %, "
@@ -496,6 +500,11 @@ def apply(result: Any, report: Mapping[str, Any], *, eligible: bool, timezone: t
 def standby_window(report: Mapping[str, Any], window: Mapping[str, Any]) -> Mapping[str, Any]:
     """Let the standby reserve keep an SMA inverter awake for this window too."""
     if window.get("status") == "planned" or report.get("status") not in ("planned", "active"):
+        return window
+    # #264: a pure hold plan buys no grid energy and needs no awake inverter.
+    # Below the reported 0.01 kWh a sleeping inverter costs nothing worth a reserve.
+    grid_kwh = report.get("expected_grid_kwh")
+    if not isinstance(grid_kwh, (int, float)) or not grid_kwh > 0:
         return window
     first, rising = _instant(report.get("first_at")), _instant(report.get("sunrise"))
     if first is None or rising is None or first >= rising:

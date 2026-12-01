@@ -15,9 +15,9 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   das Entladen auch in teuren Stunden, sobald der SoC unter der Reserve für die
   sehr teuren Stunden lag. Die Prüfung der Peak-Leiter, ob diese späteren
   Stunden um mindestens den Halte-Abstand teurer sind, entfiel dabei. Bei aktiver
-  Peak-Reserve gilt der Wintermodus in teuren Stunden nicht mehr; dort
-  entscheiden die folgenden Zweige wie ohne Wintermodus, also vor allem L2 und
-  L3 mit Halte-Abstand, aber auch Notfall-, Überschuss- und Ziel-SoC-Zweige.
+  Peak-Reserve hält der Wintermodus teure Stunden jetzt nur noch, wenn der
+  Halte-Abstand erreicht ist, die Extrempreis-Reserve hält oder der aktuelle
+  Preis fehlt. Sonst entscheiden die folgenden Zweige wie ohne Wintermodus.
   Ohne aktive Peak-Reserve und in normalen und günstigeren Stunden ändert sich
   nichts.
 

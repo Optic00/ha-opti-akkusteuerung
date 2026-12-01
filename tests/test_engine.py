@@ -952,7 +952,10 @@ def test_maxsoc_with_ev_discharge_block_uses_pause(override):
 @pytest.mark.parametrize(
     ("states_override", "expected_watchdog", "expected_mode"),
     [
-        ({"sun.sun": "above_horizon"}, "pv", "Akku nur Laden"),
+        # Ohne Tagesrest-Prognose bleibt der Watchdog ungegatet (Forecast-Gate,
+        # tests/test_balancing_forecast_gate.py); die Peak-Reserve bleibt aktiv.
+        ({"sun.sun": "above_horizon", "sensor.opti_forecast_remaining_today_kwh": "unavailable"},
+         "pv", "Akku nur Laden"),
         ({"input_boolean.opti_balancing_netzladen": "on", "sensor.opti_price_current_ct_kwh": -1}, "netz", "Akku Netzladen"),
     ],
 )

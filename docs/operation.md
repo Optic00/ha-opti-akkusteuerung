@@ -434,7 +434,9 @@ Watchdog „aus“ (Grund „warte auf PV-Tag“), die übrige Strategie darf en
 Netzfenster nach denselben Regeln wie nachts. Ist keine Tagesprognose
 konfiguriert, hält er wie bisher ohne Tor. Fällt eine konfigurierte Prognose aus
 oder fehlt der Sonnenuntergang, bleibt das Tor zu; nur ein heute schon
-geöffnetes Tor hält weiter. Das Attribut `pv_gate` zeigt `offen`, `zu`,
+geöffnetes Tor hält weiter. Ab Intervall plus Karenz Tagen ist der Zyklus
+überfällig: Dann hält der Watchdog tagsüber wieder ohne Tor, damit der Abschluss
+nicht unbegrenzt aufgeschoben wird. Das Attribut `pv_gate` zeigt `offen`, `zu`, `ueberfaellig`,
 `halten (Abschluss laeuft)`, `abgeschlossen`, `keine Prognose`,
 `Prognose ausgefallen, offen`, `Prognose ausgefallen, zu`, `nicht faellig` oder nachts
 `nacht`; `pv_gate_tag` nennt den Tag, an dem die Prognose das Tor geöffnet hat.

@@ -105,6 +105,17 @@ def test_configured_forecast_with_valid_data_still_opens():
     assert (result.decision_id, result.mode) == ("balancing_pv", "Akku nur Laden")
 
 
+@pytest.mark.parametrize(("days", "overdue"), [(9, False), (10, True), (30, True)])
+def test_overdue_cycle_holds_without_a_sunny_day(days, overdue):
+    """After interval + grace (7 + 3 days) the dark-day gate no longer postpones balancing."""
+    for configured in ("on", "off"):
+        result = evaluate(states=due(**{DAYS: days, REMAINING: 2, CONFIGURED: configured}))
+        assert result.states[WATCHDOG] == ("pv" if overdue else "aus")
+        assert result.attributes[WATCHDOG]["pv_gate"] == ("ueberfaellig" if overdue else "zu")
+        assert (result.decision_id == "balancing_pv") is overdue
+        assert result.states["sensor.opti_strategie_vorschau"] == result.mode
+
+
 def test_full_battery_needs_no_surplus():
     result = evaluate(states=due(**{SOC: 100, REMAINING: 0}))
 

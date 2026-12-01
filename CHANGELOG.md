@@ -23,7 +23,9 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   `opti_balancing_netzladen` auch tagsüber ein Netzfenster. Ohne konfigurierte
   Tagesprognose bleibt das bisherige Verhalten. Fällt eine konfigurierte Prognose
   aus oder fehlt der Sonnenuntergang, bleibt das Tor zu; ein heute schon
-  geöffnetes Tor hält weiter. Neues Attribut `pv_gate`.
+  geöffnetes Tor hält weiter. Ab Intervall plus Karenz Tagen gilt der Zyklus als
+  überfällig und hält wieder ohne Tor, damit dunkle Wochen das Balancing nicht
+  unbegrenzt aufschieben. Neues Attribut `pv_gate`.
 - **Wintermodus hält teure Stunden nicht mehr an der Peak-Leiter vorbei (#222).**
   Bei schwacher PV-Prognose für heute und morgen sperrte „SOC<80 Wintermodus“
   das Entladen auch in teuren Stunden, sobald der SoC unter der Reserve für die

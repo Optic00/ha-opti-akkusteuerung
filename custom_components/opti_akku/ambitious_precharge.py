@@ -33,6 +33,9 @@ EV locks, manual modes and every charging decision stay untouched.
 
 from __future__ import annotations
 
+from bisect import bisect_right
+import math
+
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -71,6 +74,12 @@ SCORE_BANDS: tuple[tuple[float, tuple[tuple[float, float], ...]], ...] = (
 # most expensive selected slot, so a shrinking need does not toggle the mode.
 PRICE_BAND_CT = 0.5
 STEP_PERCENT = 1.0
+# Bisection steps to find where the charge curve drops, the segment cap and
+# the probe just above a step (#264).
+CURVE_BISECT = 30
+CURVE_SEGMENTS = 64
+CURVE_SAMPLES = 2000
+CURVE_PROBE_KWH = 1e-6
 # At most this many window price limits are tried, spread over the night prices.
 MAX_THRESHOLDS = 12
 # A plan must beat doing nothing by more than this, so rounding never switches modes.
@@ -150,10 +159,101 @@ def _pieces(periods: Sequence[tuple[datetime, datetime, float]], start: datetime
     return pieces
 
 
+Curve = tuple[list[float], list[float]]
+
+
+def _curve_steps(power_kw: Callable[[float], float], start: float, end: float) -> Curve:
+    """The step function ``power_kw`` on [start, end] as (step starts, kW) (#264).
+
+    The strategy charge power and the charge curve change only at SoC steps;
+    they are found once per plan by sampling and bisection, so the simulation
+    charges from step to step without searching again.
+    """
+    starts, kws = [start], [power_kw(start)]
+    span = max(end - start, 1e-9)
+    prev_e, prev_kw = start, kws[0]
+    for i in range(1, CURVE_SAMPLES + 1):
+        e = start + span * i / CURVE_SAMPLES
+        kw = power_kw(e)
+        if abs(kw - prev_kw) > 1e-9:
+            lo, hi = prev_e, e
+            for _ in range(CURVE_BISECT):
+                mid = (lo + hi) / 2
+                if abs(power_kw(mid) - prev_kw) > 1e-9:
+                    hi = mid
+                else:
+                    lo = mid
+            starts.append(hi)
+            kws.append(power_kw(hi))
+        prev_e, prev_kw = e, kw
+    return starts, kws
+
+
+def _charge_steps(energy: float, hours: float, limit_kwh: float, curve: Curve, eta: float,
+                  source_kw: float = math.inf) -> float:
+    """Like :func:`_charge` on precomputed steps: exact and without search."""
+    starts, kws = curve
+    start, left = energy, hours
+    for _ in range(len(starts) + 2):
+        if left <= 1e-9 or energy >= limit_kwh - 1e-9:
+            break
+        # A rounding residue just below a step belongs to that step.
+        i = max(0, bisect_right(starts, energy + CURVE_PROBE_KWH) - 1)
+        kw = min(kws[i], source_kw)
+        step_end = starts[i + 1] if i + 1 < len(starts) else math.inf
+        if kw <= 1e-6:
+            break
+        end = min(limit_kwh, step_end, energy + kw * left * eta)
+        if end <= energy + 1e-12:
+            break
+        left -= (end - energy) / (kw * eta)
+        energy = end
+    return energy - start
+
+
+def _charge(energy: float, hours: float, limit_kwh: float, power_kw: Callable[[float], float],
+            eta: float, source_kw: float = math.inf) -> float:
+    """Stored kWh after charging ``hours`` along the charge curve up to ``limit_kwh``.
+
+    The power of ``power_kw`` (capped by ``source_kw``) holds until the curve
+    drops; that energy is found by bisection, so a lower power never charges
+    past its threshold (#264). Every segment must make progress and there are
+    at most :data:`CURVE_SEGMENTS` of them, so rounding can never loop.
+    """
+    start, left = energy, hours
+    for _ in range(CURVE_SEGMENTS):
+        if left <= 1e-9 or energy >= limit_kwh - 1e-9:
+            break
+        kw = min(power_kw(energy), source_kw)
+        if kw <= 0:
+            # A rounding residue just below a step: the power right above it counts.
+            kw = min(power_kw(energy + CURVE_PROBE_KWH), source_kw)
+        if kw <= 1e-6:
+            break
+        end = min(limit_kwh, energy + kw * left * eta)
+        if min(power_kw(end), source_kw) < kw - 1e-9:
+            lo, hi = energy, end
+            for _ in range(CURVE_BISECT):
+                mid = (lo + hi) / 2
+                if min(power_kw(mid), source_kw) < kw - 1e-9:
+                    hi = mid
+                else:
+                    lo = mid
+            # Up to the drop at this power; when the drop is right here, cross it.
+            end = lo if lo > energy + 1e-12 else hi
+        if end <= energy + 1e-12:
+            break
+        left -= (end - energy) / (kw * eta)
+        energy = end
+    return energy - start
+
+
 def _simulate(start_kwh: float, steps: Sequence[tuple[float, float, float, bool]], *,
               target_kwh: float, room_kwh: float, charge_kw: Callable[[float], float],
               discharge_kw: float, model: BatteryModel, feed_in: float,
-              gain_ct: float) -> tuple[float, float, float, float]:
+              gain_ct: float, band_kwh: float = 0.0, charging: bool = False,
+              trace: list[float] | None = None,
+              curve: Curve | None = None) -> tuple[float, float, float, float]:
     """Cost in ct, exported kWh, grid-charged AC kWh and its price in ct to the end of the prices.
 
     ``charge_kw`` gives the charge power for a stored energy (charge curve),
@@ -166,28 +266,49 @@ def _simulate(start_kwh: float, steps: Sequence[tuple[float, float, float, bool]
     is exported, a deficit discharges down to MinSOC and the rest is bought.
     Each grid kWh carries the minimum gain, each stored grid kWh wear and
     margin.
+
+    As the action (#264): a window starts charging only below ``target_kwh -
+    band_kwh`` (``charging`` continues a running charge) and stops at the
+    target. Energy below MinSOC counts negative and is charged first, never
+    discharged. Charging stops at every drop of the charge curve. ``trace``
+    collects the stored kWh per step.
     """
     energy, cost, exported, bought, paid = start_kwh, 0.0, 0.0, 0.0, 0.0
     wear, margin = model.throughput_cost_ct_kwh, model.margin_ct
     eta_c, eta_d = model.charge_efficiency, model.discharge_efficiency
+    latched = charging
     for hours, net_kw, price, window in steps:
         net = net_kw * hours
         if window:
-            stored = max(0.0, min(charge_kw(energy) * hours * eta_c, target_kwh - energy))
-            energy += stored
+            if not latched and energy < target_kwh - band_kwh - 1e-9:
+                latched = True
+            stored = 0.0
+            if latched:
+                stored = (_charge_steps(energy, hours, target_kwh, curve, eta_c) if curve
+                          else _charge(energy, hours, target_kwh, charge_kw, eta_c))
+                energy += stored
+                if energy >= target_kwh - 1e-9:
+                    latched = False
+            if trace is not None:
+                trace.append(stored)
             bought += stored / eta_c
             paid += stored / eta_c * price
             cost += stored / eta_c * (price + gain_ct) + stored * (wear + margin)
             cost += max(0.0, -net) * price - max(0.0, net) * feed_in
             exported += max(0.0, net)
-        elif net >= 0:
-            stored = max(0.0, min(min(net, charge_kw(energy) * hours) * eta_c, room_kwh - energy))
-            export = net - stored / eta_c
+            continue
+        latched = False
+        if trace is not None:
+            trace.append(0.0)
+        if net >= 0:
+            stored = (_charge_steps(energy, hours, room_kwh, curve, eta_c, source_kw=net_kw) if curve
+                      else _charge(energy, hours, room_kwh, charge_kw, eta_c, source_kw=net_kw))
             energy += stored
-            exported += export
-            cost += stored * wear - export * feed_in
+            rest = net - stored / eta_c
+            exported += rest
+            cost += stored * wear - rest * feed_in
         else:
-            delivered = min(-net, energy * eta_d, discharge_kw * hours)
+            delivered = min(-net, max(0.0, energy) * eta_d, discharge_kw * hours)
             energy -= delivered / eta_d
             cost += delivered / eta_d * wear + (-net - delivered) * price
     return cost, exported, bought, paid
@@ -395,7 +516,8 @@ def plan(
     night = [slot for slot in periods if slot[1] > now and slot[1] <= rising]
 
     room = (high - low) / 100 * capacity
-    stored_now = min(room, max(0.0, (soc_now - low) / 100 * capacity))
+    # Below MinSOC the energy counts negative: the window must refill it first (#264).
+    stored_now = min(room, (soc_now - low) / 100 * capacity)
 
     def charge_at(energy: float) -> float:
         """Charge power in kW at a stored energy, as the strategy would command it."""
@@ -405,12 +527,22 @@ def plan(
     step = capacity * STEP_PERCENT / 100
     targets = [min(room, i * step) for i in range(int(room / step) + 1)] + [room]
 
-    def run(limit: float | None, target: float) -> tuple[float, float, float, float]:
+    current = next((slot for slot in night if slot[0] <= now < slot[1]), None)
+    band_kwh = START_BAND / 100 * capacity
+    steps_curve = _curve_steps(charge_at, min(stored_now, 0.0), room)
+
+    def run(limit: float | None, target: float,
+            trace: list[float] | None = None) -> tuple[float, float, float, float]:
         window = {slot[0] for slot in night if limit is not None and slot[2] <= limit}
+        # A running charge keeps the current slot within the price band, as the action does.
+        if (limit is not None and charging and current is not None
+                and current[2] <= limit + PRICE_BAND_CT):
+            window.add(current[0])
         steps = [(hours, net, price, at in window) for at, hours, net, price in pieces]
         return _simulate(stored_now, steps, target_kwh=target, room_kwh=room, charge_kw=charge_at,
                          discharge_kw=discharge_kw, model=model, feed_in=feed_in,
-                         gain_ct=min_gain_ct)
+                         gain_ct=min_gain_ct, band_kwh=band_kwh, charging=charging,
+                         trace=trace, curve=steps_curve)
 
     # Every window of the night slots up to a price limit, with every target:
     # below the target the window charges, above it the battery holds. The
@@ -442,12 +574,17 @@ def plan(
     price = best[3] / best[2] if best[2] > 0 else min(slot[2] for slot in chosen)
     # Report the gain without the minimum gain the choice demanded.
     saving_ct = baseline[0] - best[0] + best[2] * min_gain_ct
-    window = chosen
-    current = next((slot for slot in night if slot[0] <= now < slot[1]), None)
-    highest = max(slot[2] for slot in window)
-    in_window = current is not None and (current in window or (
-        charging and current[2] <= highest + PRICE_BAND_CT))
-    below = soc_now < target_soc - (0.0 if charging else START_BAND)
+    highest = max(slot[2] for slot in chosen)
+    kept = (current is not None and current not in chosen and charging
+            and current[2] <= highest + PRICE_BAND_CT)
+    # A slot kept by the price band is part of the reported window as of the plan (#264).
+    window = sorted([*chosen, current]) if kept else chosen
+    in_window = current is not None and current in window
+    # Charge only when the chosen plan charges in the current piece, so a hold
+    # now with a charge after a price gap, or rounding, never starts it (#264).
+    trace: list[float] = []
+    run(limit_found, best_target, trace)
+    below = bool(trace) and trace[0] > 0 and soc_now < target_soc - (0.0 if charging else START_BAND)
     action = ("charge" if below else "hold") if in_window else None
     return {
         **report,

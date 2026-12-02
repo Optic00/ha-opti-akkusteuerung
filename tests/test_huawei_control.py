@@ -14,6 +14,8 @@ from custom_components.opti_akku.sma import (
     MODES,
     PAUSE,
     AUTO,
+    DYNAMIC,
+    ONLY_CHARGE,
     GRID_CHARGE,
     FAST_DISCHARGE,
     CHARGE_02C,
@@ -246,6 +248,14 @@ async def test_recent_failed_cleanup_stays_failed_without_new_calls(hass):
     with patch("custom_components.opti_akku.huawei_control.time.monotonic", return_value=101):
         assert await c._cleanup() is False
     assert calls == []
+
+
+@pytest.mark.parametrize(("mode", "expected"), [
+    (ONLY_CHARGE, 1500.0), (DYNAMIC, 1500.0), (AUTO, 4000.0)])
+def test_charge_limit_follows_the_strategy_charge_power(hass, mode, expected):
+    """Like the SMA window, 'nur Laden' obeys the computed charge power (taper, temperature)."""
+    c, _, _ = make_controller(hass)
+    assert c._targets(mode, PARAMS)["charge_limit"] == expected
 
 
 def test_steady_mode_tightens_existing_limits_before_other_steps(hass):

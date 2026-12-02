@@ -578,7 +578,7 @@ def plan(
     kept = (current is not None and current not in chosen and charging
             and current[2] <= highest + PRICE_BAND_CT)
     # A slot kept by the price band is part of the reported window as of the plan (#264).
-    window = sorted([*chosen, current]) if kept else chosen
+    window = sorted([*chosen, current]) if kept and current is not None else chosen
     in_window = current is not None and current in window
     # Charge only when the chosen plan charges in the current piece, so a hold
     # now with a charge after a price gap, or rounding, never starts it (#264).

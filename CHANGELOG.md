@@ -23,6 +23,11 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **Ehrgeiziges Vorladen: zwei Steuerfehler aus #264.** Hält der Plan einen Akku,
+  der schon auf „Akku nur Laden“ steht, übernimmt er jetzt die Entscheidung, damit
+  eine konfigurierte Mindestladeleistung keinen Netzstrom zieht (außer bei
+  aktivem MinSOC-Schutz). Ein reiner Halteplan ohne Netzenergie hält den SMA-Wechselrichter
+  nicht mehr über die Standby-Reserve wach.
 - **Balancing-Watchdog hält an dunklen Tagen nicht mehr den ganzen Tag „nur Laden“.**
   Die PV-Vollladung fürs Balancing sperrte bisher an jedem fälligen Tag von
   Sonnenaufgang bis Sonnenuntergang das Entladen, auch wenn die Prognose den

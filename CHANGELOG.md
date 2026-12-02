@@ -10,6 +10,10 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **Huawei: „Akku nur Laden“ folgt der berechneten Ladeleistung.** Wie bei SMA
+  begrenzt jetzt auch bei Huawei die Ladeleistung der Strategie das Laden in
+  „Akku nur Laden“, etwa die Temperaturdrossel oder die 200 W im
+  Balancing-Haltefenster. Bisher lud Huawei dort mit der Maximalleistung.
 - **Ehrgeiziges Vorladen: zwei Steuerfehler aus #264.** Hält der Plan einen Akku,
   der schon auf „Akku nur Laden“ steht, übernimmt er jetzt die Entscheidung, damit
   eine konfigurierte Mindestladeleistung keinen Netzstrom zieht (außer bei

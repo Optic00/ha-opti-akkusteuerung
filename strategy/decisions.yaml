@@ -298,13 +298,17 @@ strategy:
             {% set maximum = states('input_number.maxsoc')|float(95) %} {% set band = 3 if is_state('binary_sensor.opti_ladedeckel_aktiv', 'on')
                 and state_attr('binary_sensor.opti_ladedeckel_aktiv', 'maxsoc')|float(-1) == maximum else 0 %}
             {# Tagsueber PV-Ueberschuss laden statt einspeisen: Dynamisch entlaedt bei
-               Defizit wie 'nur Entladen', sperrt aber das Laden nicht. #}
+               Defizit wie 'nur Entladen', sperrt aber das Laden nicht. Bei faelligem
+               PV-Balancing (Watchdog 'pv') laedt die Leiter PV ueber maxsoc hinaus,
+               sonst deckelt sie den Akku unter dem Abschluss-SoC und der Zyklus
+               wird am selben Tag nie fertig (#277). #}
             {{ 'Akku Dynamisch'
-               if is_state('input_boolean.opti_pv_ueberschuss_ladung', 'on')
-                  and is_state('sun.sun', 'above_horizon')
-                  and has_value('sensor.opti_soc')
-                  and is_number(states('input_number.maxsoc'))
-                  and (states('sensor.opti_soc') | float) < maximum - band
+               if is_state('sensor.opti_balancing_watchdog', 'pv')
+                  or (is_state('input_boolean.opti_pv_ueberschuss_ladung', 'on')
+                      and is_state('sun.sun', 'above_horizon')
+                      and has_value('sensor.opti_soc')
+                      and is_number(states('input_number.maxsoc'))
+                      and (states('sensor.opti_soc') | float) < maximum - band)
                else 'Akku nur Entladen' }}
         target:
           entity_id: input_select.akkusteuerung_modus
@@ -340,13 +344,17 @@ strategy:
             {% set maximum = states('input_number.maxsoc')|float(95) %} {% set band = 3 if is_state('binary_sensor.opti_ladedeckel_aktiv', 'on')
                 and state_attr('binary_sensor.opti_ladedeckel_aktiv', 'maxsoc')|float(-1) == maximum else 0 %}
             {# Tagsueber PV-Ueberschuss laden statt einspeisen: Dynamisch entlaedt bei
-               Defizit wie 'nur Entladen', sperrt aber das Laden nicht. #}
+               Defizit wie 'nur Entladen', sperrt aber das Laden nicht. Bei faelligem
+               PV-Balancing (Watchdog 'pv') laedt die Leiter PV ueber maxsoc hinaus,
+               sonst deckelt sie den Akku unter dem Abschluss-SoC und der Zyklus
+               wird am selben Tag nie fertig (#277). #}
             {{ 'Akku Dynamisch'
-               if is_state('input_boolean.opti_pv_ueberschuss_ladung', 'on')
-                  and is_state('sun.sun', 'above_horizon')
-                  and has_value('sensor.opti_soc')
-                  and is_number(states('input_number.maxsoc'))
-                  and (states('sensor.opti_soc') | float) < maximum - band
+               if is_state('sensor.opti_balancing_watchdog', 'pv')
+                  or (is_state('input_boolean.opti_pv_ueberschuss_ladung', 'on')
+                      and is_state('sun.sun', 'above_horizon')
+                      and has_value('sensor.opti_soc')
+                      and is_number(states('input_number.maxsoc'))
+                      and (states('sensor.opti_soc') | float) < maximum - band)
                else 'Akku nur Entladen' }}
         target:
           entity_id: input_select.akkusteuerung_modus
@@ -359,7 +367,19 @@ strategy:
       - action: input_select.select_option
         decision_id: balancing_pv
         data:
-          option: Akku nur Laden
+          # In teuren Slots haelt der Watchdog den Akku nicht gegen teuren
+          # Netzbezug (wie die Haltefenster-Zweige): Dynamisch laedt PV weiter
+          # ueber maxsoc bis zum Abschluss, entlaedt aber bei Defizit (#277).
+          # Laeuft die Done-SoC-Bestaetigung (SoC am Ziel), bei EV-Sperre oder
+          # Extrempreis-Reserve bleibt 'nur Laden'.
+          option: |-
+            {% set soc = states('sensor.opti_soc') | float(-1) %} {% set done = states('input_number.opti_balancing_done_soc') | float(100) %} {% set am_ziel = soc > done or (done >= 100 and soc >= done) %} {% set ev = is_state('input_boolean.opti_ev_akku_pause', 'on')
+              and is_state('binary_sensor.opti_ev_schnellladung', 'on') %}
+            {{ 'Akku Dynamisch'
+               if states('sensor.opti_price_level') in ['EXPENSIVE', 'VERY_EXPENSIVE']
+                  and soc >= 0 and not am_ziel and not ev
+                  and not is_state('binary_sensor.opti_extreme_price_hold', 'on')
+               else 'Akku nur Laden' }}
         target:
           entity_id: input_select.akkusteuerung_modus
     - alias: 'Modus ''Netzladen'' (Balancing-Watchdog): guenstiges/gratis Netzladen fuers BMS-Balancing'

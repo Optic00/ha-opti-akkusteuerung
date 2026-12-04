@@ -23,6 +23,16 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **Ehrgeiziges Vorladen: Plan und Aktion stimmen überein (#264).** Die Planung
+  rechnet jetzt mit demselben Startband wie die Aktion: Ein Ziel knapp über dem
+  aktuellen SoC plant sie nicht mehr ein, wenn die Aktion dort ohnehin hält.
+  Ein laufendes Laden, das ein Preisband-Slot fortsetzt, geht mit Energie und
+  Preis in die Rechnung ein. Energie unter MinSOC wird mitgezählt, und die
+  Ladekennlinie gilt auch innerhalb eines Preisslots.
+- **Huawei: „Akku nur Laden“ folgt der berechneten Ladeleistung.** Wie bei SMA
+  begrenzt jetzt auch bei Huawei die Ladeleistung der Strategie das Laden in
+  „Akku nur Laden“, etwa die Temperaturdrossel oder die 200 W im
+  Balancing-Haltefenster. Bisher lud Huawei dort mit der Maximalleistung.
 - **Ehrgeiziges Vorladen: zwei Steuerfehler aus #264.** Hält der Plan einen Akku,
   der schon auf „Akku nur Laden“ steht, übernimmt er jetzt die Entscheidung, damit
   eine konfigurierte Mindestladeleistung keinen Netzstrom zieht (außer bei

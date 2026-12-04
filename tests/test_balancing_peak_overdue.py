@@ -9,9 +9,24 @@ from __future__ import annotations
 
 import pytest
 
-from tests.test_engine_parity import BASE, NOW, decision_engine  # noqa: F401
+from tests.test_engine_parity import BASE, NOW, StrategyEngine, load_resources
 
 WATCHDOG = "sensor.opti_balancing_watchdog"
+
+
+@pytest.fixture
+def decision_engine():
+    """Nur die Vorschau ableiten, der echte Strategiebaum läuft vollständig."""
+    resource = load_resources()
+    preview = next(
+        definition for block in resource["template_blocks"]
+        for definition in block.get("sensor", [])
+        if definition["unique_id"] == "opti_strategie_vorschau"
+    )
+    resource["template_blocks"] = [{"sensor": [preview]}]
+    resource["statistics"] = []
+    resource["balancing_automations"] = []
+    return StrategyEngine(resource)
 
 
 def day_states(**overrides):

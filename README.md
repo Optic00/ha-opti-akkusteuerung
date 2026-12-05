@@ -51,7 +51,7 @@ gelöscht werden.
 
 - SMA-Telemetrie und Steuerung über die Modbus-Schnittstelle von HA; wahlweise Beobachtung, Strategie oder manuelle Betriebsarten.
 - Lade-/Entladegrenzen, optionale Ladekurve am Ladeende, Hysterese, Preisfenster, Reserveplanung und optionale Balancing-Planung.
-- Native Tibber-Preise über die vorhandene HA-Integration, zugeordnete Preisentitäten oder feste Zeitfenster (etwa ein Nachttarif).
+- Native Tibber-Preise über die vorhandene HA-Integration, Börsenpreise aus der HACS-Integration EPEX Spot, zugeordnete Preisentitäten oder feste Zeitfenster (etwa ein Nachttarif).
 - Optionaler Wirtschaftlichkeitsvergleich und Energierestwert mit ausdrücklich eingetragenen Kosten- und Effizienzannahmen; ein darauf beruhender automatischer Entladeschutz für SMA ist separat zuschaltbar und standardmäßig aus.
 - Optionales Stundenverbrauchsprofil mit Recorder-Import und gesonderter Aktivierung für die Peak-Reserve.
 - „Hausverbrauch enthält Wallbox-Ladung“ bereinigt auch die Forecast-Scores. Bei ungültigen EV-Daten dient die gültige unbereinigte Hauslast als Ersatz. `reserve_plan` zeigt Sonnentag-Score, Horizontgrund und Fehler der EV-Bereinigung.

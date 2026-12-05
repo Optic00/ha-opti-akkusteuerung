@@ -18,6 +18,8 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   Peak-Vorladen mit 2,6 kW erreichte die höchste Zelle schon bei 79 % SoC
   3,645 V und das BMS meldete Überspannung. Ist die Quelle eingetragen, aber
   ausgefallen, gilt ab 60 % SoC die strengste Stufe. Ohne Quelle ändert sich nichts.
+  Eine erreichte Stufe übersteht einen Neustart, und ein unplausibler Wert
+  (etwa eine Packspannung) erscheint als Quellenfehler.
 
 ## [2026.12-beta1] - 2026-12-05
 

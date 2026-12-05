@@ -17,8 +17,10 @@ A stage applies as soon as one reading reaches it. Lowering the charge power
 also lowers the cell voltage, so releasing at a voltage would make the
 ceiling oscillate. A reached stage therefore holds until the battery has
 really discharged: the SoC is RELEASE_SOC_POINTS or more below the highest
-SoC seen since the stage was reached. The hold lives in memory only, like
-the charge curve hold; after a restart the next reading sets it again.
+SoC seen since the stage was reached. The hold is stored with the other
+latches and survives a restart: after the ceiling has pulled the cell below
+the start voltage, a fresh reading alone would release full power again.
+A stage increase also makes a running write stale (``stricter``).
 
 Fail-safe: without a configured source or with start voltage 0 nothing
 changes. With a configured source that is missing, stale (older than 180 s,
@@ -80,6 +82,29 @@ def measured_stage(cell: float, start: float) -> int:
     """Number of stages the reading reaches (0 to 3), compared in mV."""
     reading = round(cell * 1000)
     return sum(1 for offset, _share in STAGES if reading >= round((start + offset) * 1000))
+
+
+def snapshot(hold: ThrottleHold | None) -> dict[str, object] | None:
+    """Stored form of the hold."""
+    return None if hold is None else {"stage": hold.stage, "peak_soc": hold.peak_soc}
+
+
+def restore(data: object) -> ThrottleHold | None:
+    """The stored hold, or None when it is missing or not plausible."""
+    if not isinstance(data, dict):
+        return None
+    stage = data.get("stage")
+    if isinstance(stage, bool) or not isinstance(stage, int) or not 1 <= stage <= len(STAGES):
+        return None
+    peak = _finite(data.get("peak_soc"))
+    if peak is not None and not 0 <= peak <= 100:
+        peak = None
+    return ThrottleHold(stage, peak)
+
+
+def stricter(fresh: tuple[float, str] | None, captured: tuple[float, str] | None) -> bool:
+    """True when a fresh ceiling is lower than the one a command was built with."""
+    return fresh is not None and (captured is None or fresh[0] < captured[0])
 
 
 def advance(hold: ThrottleHold | None, *, configured: bool, start: float,

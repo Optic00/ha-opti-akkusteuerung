@@ -1,7 +1,8 @@
 """Charge ceiling from the highest cell voltage: stages, hold, fail-safe and coordinator minimum."""
 from __future__ import annotations
 
-from unittest.mock import patch
+import asyncio
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.exceptions import ServiceValidationError
@@ -290,3 +291,88 @@ async def test_hold_survives_a_failed_cycle(coordinator):
         data = await coordinator._async_update_data()
     assert data["decision_id"] == "internal_error"
     assert coordinator._cell_throttle_hold == cvt.ThrottleHold(2, 80)
+
+
+# --- Review #282: restart, running writes, implausible source --------------------
+
+@pytest.mark.parametrize("hold", [None, cvt.ThrottleHold(1, None), cvt.ThrottleHold(3, 82.5)])
+def test_hold_round_trips_through_the_store(hold):
+    assert cvt.restore(cvt.snapshot(hold)) == hold
+
+
+@pytest.mark.parametrize("data", [None, [], {}, {"stage": 0}, {"stage": 4}, {"stage": True},
+                                  {"stage": "2"}, {"stage": 2.0}])
+def test_implausible_stored_hold_is_dropped(data):
+    assert cvt.restore(data) is None
+
+
+@pytest.mark.parametrize("peak", [-1, 101, "x", float("nan")])
+def test_implausible_stored_peak_keeps_the_stage(peak):
+    assert cvt.restore({"stage": 2, "peak_soc": peak}) == cvt.ThrottleHold(2, None)
+
+
+@pytest.mark.parametrize("fresh, captured, expected", [
+    (None, None, False), (None, (640.0, ""), False), ((640.0, ""), None, True),
+    ((256.0, ""), (640.0, ""), True), ((640.0, ""), (640.0, ""), False), ((1280.0, ""), (640.0, ""), False)])
+def test_only_a_stricter_ceiling_supersedes_a_command(fresh, captured, expected):
+    assert cvt.stricter(fresh, captured) is expected
+
+
+@pytest.mark.parametrize("value, unit", [(410, "V"), (1.2, "V"), (4500, "mV")])
+def test_pack_voltage_or_dropped_bmu_is_a_source_error(value, unit):
+    values, _, errors = build_inputs({}, {"sources": {"cell_voltage_max": "sensor.cells"}},
+                                     {"sensor.cells": state(value, unit)}, NOW)
+    assert errors == {"cell_voltage_max": "invalid_value"}
+    assert values[cvt.STATE] == "unavailable"
+
+
+async def test_hold_survives_a_restart(coordinator, hass):
+    with_source(coordinator)
+    set_cell(hass, 3.52)
+    coordinator.device.async_read.return_value.update({SOC: 80, TEMP: 22})
+    await coordinator._async_update_data()
+    assert coordinator._cell_throttle_hold is not None
+    held = coordinator._cell_throttle_hold
+    snapshot = coordinator._stored_data()
+    assert snapshot["cell_throttle_hold"] == cvt.snapshot(held)
+    # The throttled cell now reads below the start voltage at the same SoC.
+    set_cell(hass, 3.40)
+    with patch.object(coordinator._store, "async_load", AsyncMock(return_value=snapshot)):
+        await coordinator.async_restore()
+    assert coordinator._cell_throttle_hold == held
+    data = await coordinator._async_update_data()
+    assert coordinator._cell_throttle_limit(data["states"]) is not None
+
+
+async def test_stage_change_is_saved_at_once(coordinator, hass):
+    with_source(coordinator)
+    coordinator.device.async_read.return_value.update({SOC: 80, TEMP: 22})
+    set_cell(hass, 3.40)
+    await coordinator._async_update_data()
+    set_cell(hass, 3.46)
+    with patch.object(coordinator, "_schedule_routine_save") as save:
+        await coordinator._async_update_data()
+    assert save.call_args.kwargs["force"] is True
+
+
+async def test_higher_stage_during_a_write_supersedes_it(coordinator, hass):
+    with_source(coordinator)
+    enable_writes(coordinator, hass)
+    coordinator.device.async_read.return_value.update({SOC: 80, TEMP: 22})
+    set_cell(hass, 3.46)
+    observed = []
+
+    async def apply(mode, params, current):
+        observed.append(current())
+        set_cell(hass, 3.47)  # same stage
+        await asyncio.sleep(0)
+        observed.append(current())
+        set_cell(hass, 3.56)  # stage 3
+        await asyncio.sleep(0)
+        observed.append(current())
+
+    coordinator.device.async_apply.side_effect = apply
+    await coordinator._async_update_data()
+    coordinator.device.async_apply.side_effect = None
+    coordinator.write_enabled = False
+    assert observed == [True, True, False]

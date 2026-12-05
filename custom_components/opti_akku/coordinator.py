@@ -427,7 +427,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Charge curve points held by their hysteresis; in memory only. None
         # after start: the first cycle takes the stricter reading (#205).
         self._charge_curve_held: frozenset[int] | None = None
-        # Reached stage of the cell voltage ceiling; in memory only.
+        # Reached stage of the cell voltage ceiling; stored, survives a restart.
         self._cell_throttle_hold: cell_voltage_throttle.ThrottleHold | None = None
         self._manual_ev_latched = False
         self._manual_ev_clear_since: datetime | None = None
@@ -634,6 +634,9 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.settings["input_number.opti_zellspannung_reserve_v"] if self._manual_cell_latched else 0.0)
         # Only an established hold survives restart; a pending debounce re-arms.
         self._manual_cell_low_since = None
+        # A reached cell voltage stage holds across a restart (#282 review):
+        # the throttled cell may read below the start voltage already.
+        self._cell_throttle_hold = cell_voltage_throttle.restore(stored.get("cell_throttle_hold"))
         if self.write_enabled and getattr(type(self.device), "PHASED", False):
             self._pause_pending = True
             self._pause_binding = self._writer_binding
@@ -707,6 +710,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "manual_ev_latched": self._manual_ev_latched,
                 "manual_cell_latched": self._manual_cell_latched,
                 "manual_cell_reserve_v": self._manual_cell_reserve_v,
+                "cell_throttle_hold": cell_voltage_throttle.snapshot(self._cell_throttle_hold),
                 "shadow": self._shadow_snapshot}
 
     @callback
@@ -949,10 +953,18 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "cell": finite(states.get(cell_voltage_throttle.STATE)),
                 "soc": finite(states.get("sensor.opti_soc"))}
 
-    def _cell_throttle_limit(self, states: Mapping[str, Any]) -> tuple[float, str] | None:
-        """Ceiling and note from the highest cell voltage; reads the hold only."""
+    def _cell_throttle_limit(self, states: Mapping[str, Any], *,
+                             advance: bool = False) -> tuple[float, str] | None:
+        """Ceiling and note from the highest cell voltage.
+
+        Reads the hold only. With ``advance`` the reading is applied to a copy
+        of the hold first, to judge a fresh reading during a write.
+        """
+        hold = self._cell_throttle_hold
+        if advance:
+            hold = cell_voltage_throttle.advance(hold, **self._cell_throttle_args(states))
         return cell_voltage_throttle.ceiling(
-            self._cell_throttle_hold, **self._cell_throttle_args(states),
+            hold, **self._cell_throttle_args(states),
             capacity_kwh=finite(states.get("sensor.opti_battery_capacity_kwh")))
 
     def _update_cell_throttle_hold(self, states: Mapping[str, Any]) -> None:
@@ -1417,6 +1429,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for key, name in PERSISTED_LATCH_ATTRIBUTES
         }
         previous_manual_cell = (self._manual_cell_latched, self._manual_cell_reserve_v)
+        previous_cell_stage = self._cell_throttle_hold.stage if self._cell_throttle_hold else 0
         def evaluate():
             result = self.engine.evaluate(states, attributes, dt_util.as_local(now))
             return result, self.engine.snapshot()
@@ -1642,6 +1655,11 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         )
                     ):
                         return False
+                    # A higher cell voltage stage during the write supersedes
+                    # the command; it was built with the weaker ceiling (#282 review).
+                    if cell_voltage_throttle.stricter(
+                            self._cell_throttle_limit({**result.states, **fresh_states}, advance=True), cell_limit):
+                        return False
                     previously_valid = {key for key in source_keys if key not in source_errors}
                     return not (previously_valid & fresh_errors.keys())
 
@@ -1797,7 +1815,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             previous is not None and self._engine_snapshot.get("attributes", {}).get(key, {}).get(name)
             not in (None, previous)
             for (key, name), previous in previous_latch_attributes.items()
-        ) or previous_manual_cell != (self._manual_cell_latched, self._manual_cell_reserve_v)
+        ) or previous_manual_cell != (self._manual_cell_latched, self._manual_cell_reserve_v) or (
+            previous_cell_stage != (self._cell_throttle_hold.stage if self._cell_throttle_hold else 0))
         self._schedule_routine_save(monotonic_now, force=latch_changed)
         return data
 

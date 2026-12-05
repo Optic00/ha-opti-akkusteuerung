@@ -121,3 +121,39 @@ def test_ev_lock_and_extreme_reserve_keep_watchdog_hold(decision_engine, changes
                            "sensor.opti_price_level": "VERY_EXPENSIVE", **changes})
     result = decision_engine.evaluate(states, {}, NOW)
     check(result, "balancing_pv", "Akku nur Laden")
+
+
+@pytest.mark.parametrize("level", ["VERY_EXPENSIVE", "EXPENSIVE"])
+@pytest.mark.parametrize("done,soc", [("100", "100"), ("98", "99")])
+def test_peak_ladder_leaves_done_soc_confirmation_to_watchdog(decision_engine, level, done, soc):
+    # Codex-Review PR 278: L1/L2 dürfen die laufende Bestätigung nicht durch Entladen abbrechen.
+    states = day_states(**{WATCHDOG: "pv", "sensor.opti_soc": soc,
+                           "input_number.opti_balancing_done_soc": done,
+                           "sensor.opti_price_level": level,
+                           "binary_sensor.opti_peak_reserve_aktiv": "on",
+                           "sensor.opti_peak_reserve_soc": "30"})
+    result = decision_engine.evaluate(states, peak_attrs(), NOW)
+    check(result, "balancing_pv", "Akku nur Laden")
+
+
+@pytest.mark.parametrize("level", ["VERY_EXPENSIVE", "EXPENSIVE"])
+def test_peak_ladder_without_due_balancing_ignores_done_soc(decision_engine, level):
+    states = day_states(**{"sensor.opti_soc": "100", "sensor.opti_price_level": level,
+                           "binary_sensor.opti_peak_reserve_aktiv": "on",
+                           "sensor.opti_peak_reserve_soc": "30"})
+    result = decision_engine.evaluate(states, peak_attrs(), NOW)
+    assert result.decision_id in ("peak_l1", "peak_l2")
+    assert result.mode == result.states["sensor.opti_strategie_vorschau"]
+
+
+@pytest.mark.parametrize("reserve", ["on", "unknown", "unavailable"])
+@pytest.mark.parametrize("soc", ["20", "30"])
+def test_watchdog_keeps_reserved_peak_energy_in_expensive_slot(decision_engine, reserve, soc):
+    # Codex-Review PR 278: SoC in der VE-Reserve, L2 greift nicht -> nicht entladen.
+    states = day_states(**{WATCHDOG: "pv", "sensor.opti_soc": soc,
+                           "sensor.opti_price_level": "EXPENSIVE",
+                           "binary_sensor.opti_peak_reserve_aktiv": reserve,
+                           "sensor.opti_peak_reserve_soc": "30"})
+    result = decision_engine.evaluate(states, peak_attrs(), NOW)
+    check(result, "balancing_pv", "Akku nur Laden")
+    assert result.reason == "Balancing-Watchdog (PV-Vollladung)"

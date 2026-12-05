@@ -144,7 +144,7 @@
       },
       "tariff": {
         "title": "Electricity tariff",
-        "description": "Tibber uses dated prices from your existing HA integration. Confirm your home and euro tariff in the next step. For other providers, select both price entities; today/tomorrow must contain complete intervals with start, end and timezone. For operation without price optimization, choose Entities and leave both price fields empty. Fixed time windows: enter your tariff's daily windows with start, end and price in the next step, e.g. for a cheap night window.",
+        "description": "Tibber uses dated prices from your existing HA integration. Confirm your home and euro tariff in the next step. For other providers, select both price entities; today/tomorrow must contain complete intervals with start, end and timezone. For the EPEX Spot integration (HACS), select its Total Price sensor for both fields. For operation without price optimization, choose Entities and leave both price fields empty. Fixed time windows: enter your tariff's daily windows with start, end and price in the next step, e.g. for a cheap night window.",
         "data": {
           "price_current": "Current electricity price",
           "price_series": "Price series today/tomorrow",
@@ -825,7 +825,7 @@
       },
       "tariff": {
         "title": "Electricity tariff",
-        "description": "Tibber uses dated prices from your existing HA integration. Confirm your home and euro tariff in the next step. For other providers, select both price entities; today/tomorrow must contain complete intervals with start, end and timezone. For operation without price optimization, choose Entities and leave both price fields empty. Fixed time windows: enter your tariff's daily windows with start, end and price in the next step, e.g. for a cheap night window.",
+        "description": "Tibber uses dated prices from your existing HA integration. Confirm your home and euro tariff in the next step. For other providers, select both price entities; today/tomorrow must contain complete intervals with start, end and timezone. For the EPEX Spot integration (HACS), select its Total Price sensor for both fields. For operation without price optimization, choose Entities and leave both price fields empty. Fixed time windows: enter your tariff's daily windows with start, end and price in the next step, e.g. for a cheap night window.",
         "data": {
           "price_current": "Current electricity price",
           "price_series": "Price series today/tomorrow",

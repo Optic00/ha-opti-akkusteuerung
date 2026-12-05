@@ -43,6 +43,34 @@ Korrektur beweist nicht, dass Einzelpreis und Tagesplan aus derselben Anbieter-
 Revision stammen. Physische Gerätewirkung ist durch die synthetischen Tests
 nicht nachgewiesen.
 
+## EPEX Spot (HACS)
+
+Die HACS-Integration [EPEX Spot](https://github.com/mampfes/ha_epex_spot) liefert
+Day-Ahead-Börsenpreise, für Deutschland etwa aus Energy-Charts, SMARD oder aWATTar
+(Marktgebiet DE-LU). Ihr Sensor **Total Price** lässt sich direkt als
+`price_current` und `price_series` auswählen; ein Templatehelfer ist nicht nötig.
+
+Börsenpreise enthalten keine Netzentgelte, Umlagen, Steuern oder Anbieteraufschläge.
+Diese werden in den Optionen von EPEX Spot als absoluter Aufschlag (EUR/kWh netto),
+prozentualer Aufschlag und Steuersatz eingetragen; Opti Akku übernimmt den
+Endpreis unverändert. Der Sensor **Market Price** liefert den reinen Börsenpreis
+und eignet sich nur, wenn bewusst ohne Aufschläge gerechnet werden soll.
+
+EPEX Spot veröffentlicht statt `today`/`tomorrow` ein einzelnes Attribut `data`:
+
+```json
+{"start_time": "2026-12-05T00:00:00+01:00", "end_time": "2026-12-05T01:00:00+01:00", "price_per_kwh": 0.31}
+```
+
+Opti Akku ordnet die Einträge nach ihrem Startzeitpunkt dem heutigen und dem
+morgigen Kalendertag zu. Gestern und spätere Tage, die EPEX Spot je nach Quelle
+mitliefert, werden ignoriert. Heute und, falls vorhanden, morgen gelten dieselben
+Regeln wie oben: lückenlos von Mitternacht bis Mitternacht, einheitlich 60 oder
+15 Minuten, sonst `invalid_price_series`. Die Auflösung stellt man in EPEX Spot
+unter „Duration“ ein. Die Einheit `€/kWh` wird erkannt; Sensoren in anderen
+Währungen wie `£/kWh` werden wie bisher mit `unsupported_unit` abgelehnt. Hat ein Sensor sowohl
+`today`/`tomorrow` als auch `data`, gelten `today`/`tomorrow`.
+
 ## Bestehende Tibber-Integration
 
 Im Stromtarif-Schritt kann stattdessen **Tibber** ausgewählt werden. Der Assistent

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
+from . import cell_voltage_throttle
 from .const import SOURCE_DEFINITIONS
 from .plant import evaluate_plant
 from .source_quality import DEFAULT_FORECAST_MAX_AGE, house_consumption_max_age, measurement_max_age, reported_recently
@@ -206,6 +207,11 @@ def build_inputs(
             continue
         if family != "price" and key != "pv_power" and value < 0:
             errors[key] = "negative_value"
+            continue
+        if key == cell_voltage_throttle.SOURCE_KEY and cell_voltage_throttle.plausible_cell(value) is None:
+            # A pack voltage or a dropped BMU is not one LFP cell; report it
+            # instead of silently holding the strictest stage (#282 review).
+            errors[key] = "invalid_value"
             continue
         if key == "price_series":
             try:

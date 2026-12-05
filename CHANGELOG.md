@@ -8,6 +8,20 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ## [Unreleased]
 
+### Behoben
+
+- **Fälliges Balancing hält nicht mehr gegen die Preisspitze (#277).** Ist der
+  Balancing-Watchdog auf PV-Vollladung, gibt die Peak-Leiter (L1/L2) PV-Laden
+  jetzt bis zum Abschluss-SoC frei statt nur bis `maxsoc`. Bisher deckelte sie den
+  Akku darunter, speiste den Überschuss ein, und der Zyklus blieb Tag für Tag
+  überfällig. In EXPENSIVE- und VERY_EXPENSIVE-Slots hält der Watchdog den Akku
+  außerdem nicht mehr in „nur Laden“: Er schaltet auf „Akku Dynamisch“, lädt PV
+  weiter bis zum Abschluss und entlädt bei Defizit, ohne Mindestladen aus dem
+  Netz. Läuft schon die Done-SoC-Bestätigung, greift eine EV-Sperre oder die
+  Extrempreis-Reserve, bleibt es bei „nur Laden“.
+
+## [2026.12-beta1] - 2026-12-05
+
 ### Hinzugefügt
 
 - **Preise aus der EPEX-Spot-Integration.** Die Preisquelle „Entitäten“ liest jetzt
@@ -20,15 +34,6 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
-- **Fälliges Balancing hält nicht mehr gegen die Preisspitze (#277).** Ist der
-  Balancing-Watchdog auf PV-Vollladung, gibt die Peak-Leiter (L1/L2) PV-Laden
-  jetzt bis zum Abschluss-SoC frei statt nur bis `maxsoc`. Bisher deckelte sie den
-  Akku darunter, speiste den Überschuss ein, und der Zyklus blieb Tag für Tag
-  überfällig. In EXPENSIVE- und VERY_EXPENSIVE-Slots hält der Watchdog den Akku
-  außerdem nicht mehr in „nur Laden“: Er schaltet auf „Akku Dynamisch“, lädt PV
-  weiter bis zum Abschluss und entlädt bei Defizit, ohne Mindestladen aus dem
-  Netz. Läuft schon die Done-SoC-Bestätigung, greift eine EV-Sperre oder die
-  Extrempreis-Reserve, bleibt es bei „nur Laden“.
 - **Ehrgeiziges Vorladen: Plan und Aktion stimmen überein (#264).** Die Planung
   rechnet jetzt mit demselben Startband wie die Aktion: Ein Ziel knapp über dem
   aktuellen SoC plant sie nicht mehr ein, wenn die Aktion dort ohnehin hält.
@@ -891,7 +896,8 @@ Alle Korrekturen aus [#196](https://github.com/Optic00/ha-opti-akkusteuerung/pul
 - Frühere YAML-Lösung bleibt im Legacy-Archiv erhalten. Bestehende
   Integrationseinträge bei der Migration beibehalten.
 
-[Unreleased]: https://github.com/Optic00/ha-opti-akkusteuerung/compare/2026.11-beta11...HEAD
+[Unreleased]: https://github.com/Optic00/ha-opti-akkusteuerung/compare/2026.12-beta1...HEAD
+[2026.12-beta1]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.12-beta1
 [2026.11-beta11]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.11-beta11
 [2026.11-beta10]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.11-beta10
 [2026.11-beta9]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.11-beta9

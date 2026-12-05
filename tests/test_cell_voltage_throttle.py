@@ -520,3 +520,43 @@ async def test_noise_at_a_stage_boundary_does_not_lose_the_stage(coordinator, ha
     data = await cycle(coordinator, hass, 3.449)
     assert data["command_result_this_update"] == "confirmed"
     assert writes[0][1]["charge_power_w"] == 1280
+
+
+async def test_stage_seen_during_a_valid_write_is_kept(coordinator, hass):
+    """The command stays below the new ceiling, the stage still counts."""
+    enable_writes(coordinator, hass)
+    with_source(coordinator)
+    coordinator.device.async_read.return_value.update({SOC: 79, TEMP: 22})
+    writes, holds = fake_device(coordinator, hass, during_write=[3.56])
+    small = precharge(3.40)
+    small = Evaluation({**small.states, POWER: 200}, {}, small.mode, small.reason, {},
+                       decision_id=small.decision_id)
+    set_cell(hass, 3.40)
+    with (patch.object(coordinator, "_parameters", wraps=lambda states: {
+              **OptiCoordinator._parameters(coordinator, states), **dict.fromkeys(cvt.CHARGE_KEYS, 200)}),
+          patch.object(coordinator.engine, "evaluate", return_value=small)):
+        data = await coordinator._async_update_data()
+    assert data["command_result_this_update"] == "confirmed"
+    assert writes[0][1]["charge_power_w"] <= 200
+    assert coordinator._cell_throttle_hold is not None
+    assert coordinator._cell_throttle_hold.stage == 3
+    # The cell falls again: the next command keeps the stage 3 ceiling.
+    writes, _ = fake_device(coordinator, hass, during_write=[])
+    await cycle(coordinator, hass, 3.40)
+    assert writes[-1][1]["charge_power_w"] == 256
+
+
+@pytest.mark.parametrize("mode", ["Akku Pause", "Akku nur Entladen"])
+async def test_stricter_stage_does_not_supersede_pause_or_discharge(coordinator, hass, mode):
+    enable_writes(coordinator, hass)
+    with_source(coordinator)
+    coordinator.device.async_read.return_value.update({SOC: 79, TEMP: 22})
+    writes, _ = fake_device(coordinator, hass, during_write=[3.56])
+    evaluation = precharge(3.46)
+    evaluation = Evaluation(evaluation.states, {}, mode, "Test", {}, decision_id="test")
+    set_cell(hass, 3.46)
+    with patch.object(coordinator.engine, "evaluate", return_value=evaluation):
+        data = await coordinator._async_update_data()
+    assert data["mode"] == mode
+    assert data["command_result_this_update"] == "confirmed"
+    assert coordinator._cell_throttle_hold.stage == 3

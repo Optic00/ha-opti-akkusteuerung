@@ -1661,9 +1661,15 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # A higher cell voltage stage during the write supersedes
                     # the command; it was built with the weaker ceiling (#282 review).
                     fresh_hold, fresh_limit = self._cell_throttle_advanced({**result.states, **fresh_states})
-                    if cell_voltage_throttle.stricter(fresh_limit, params):
-                        if fresh_hold is not None:
-                            seen_cell_hold.append(fresh_hold)
+                    # Remember any higher stage, also when this command stays
+                    # valid: a reached stage must not get lost when the cell
+                    # falls again before the next cycle (#282 re-review).
+                    if fresh_hold is not None:
+                        seen_cell_hold.append(fresh_hold)
+                    # Pause and discharge do not charge; their charge fields
+                    # are filled anyway and must not supersede them.
+                    if (mode not in ("Akku Pause", "Akku nur Entladen")
+                            and cell_voltage_throttle.stricter(fresh_limit, params)):
                         return False
                     previously_valid = {key for key in source_keys if key not in source_errors}
                     return not (previously_valid & fresh_errors.keys())
@@ -1812,12 +1818,13 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Only a real on<->off transition or a changed latch origin forces a
         # write; a latch missing on one side (disabled strategy, first cycle)
         # waits for the routine interval.
-        if seen_cell_hold and (self._cell_throttle_hold is None
-                               or seen_cell_hold[-1].stage > self._cell_throttle_hold.stage):
+        if seen_cell_hold:
             # A stage reached by one reading applies at once, also when that
             # reading came during a write check: otherwise noise at a stage
             # boundary would supersede every write and lose the stage.
-            self._cell_throttle_hold = seen_cell_hold[-1]
+            highest = max(seen_cell_hold, key=lambda hold: hold.stage)
+            if self._cell_throttle_hold is None or highest.stage > self._cell_throttle_hold.stage:
+                self._cell_throttle_hold = highest
         latch_changed = any(
             previous_latches[key] != result.states.get(key)
             and previous_latches[key] in ("on", "off") and result.states.get(key) in ("on", "off")

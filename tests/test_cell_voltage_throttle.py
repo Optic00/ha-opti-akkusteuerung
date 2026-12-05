@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -9,7 +10,9 @@ from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.opti_akku import cell_voltage_throttle as cvt
+from custom_components.opti_akku.const import RECONCILE_SECONDS
 from custom_components.opti_akku.coordinator import OptiCoordinator, validate_single_setting
+from custom_components.opti_akku.device import StaleCommandError
 from custom_components.opti_akku.definitions import NUMBER_DEFINITIONS
 from custom_components.opti_akku.engine import Evaluation, StrategyEngine
 from custom_components.opti_akku.sources import build_inputs
@@ -376,3 +379,118 @@ async def test_higher_stage_during_a_write_supersedes_it(coordinator, hass):
     coordinator.device.async_apply.side_effect = None
     coordinator.write_enabled = False
     assert observed == [True, True, False]
+
+
+# --- Running write vs. a fresh valid reading (befund df4e52a) ---------------------
+
+def precharge(cell):
+    """Grid precharge at 2.56 kW; the engine passes its inputs through as text."""
+    return Evaluation({SOC: 79, TEMP: 22, POWER: 2560, CAP: 12.8, "input_number.minsoc": 10,
+                       "input_number.maxsoc": 95, "sensor.opti_house_consumption_w": 800,
+                       "sensor.opti_battery_power_w": 0, cvt.STATE: str(cell)}, {}, "Akku Netzladen",
+                      "Peak-Vorladen", {}, decision_id="peak_precharge")
+
+
+def fake_device(coordinator, hass, during_write):
+    """Fake device: checks current() right before the write, like the adapters.
+
+    ``during_write`` lists cell readings that arrive between the decision and
+    the write release. Returns the list of written (mode, params) and the hold
+    seen right after each check.
+    """
+    writes, holds = [], []
+
+    async def apply(mode, params, current):
+        for cell in during_write:
+            set_cell(hass, cell)
+            await asyncio.sleep(0)
+        allowed = current()
+        holds.append(coordinator._cell_throttle_hold)
+        if not allowed:
+            raise StaleCommandError("superseded")
+        writes.append((mode, dict(params)))
+
+    coordinator.device.async_apply.side_effect = apply
+    return writes, holds
+
+
+async def cycle(coordinator, hass, cell):
+    set_cell(hass, cell)
+    with patch.object(coordinator.engine, "evaluate", return_value=precharge(cell)):
+        return await coordinator._async_update_data()
+
+
+def make_renewal(coordinator, mode="Akku Netzladen"):
+    """The mode is already confirmed and the periodic renewal is due."""
+    coordinator._applied_mode = mode
+    coordinator._applied_mode_since = coordinator._last_apply = time.monotonic() - RECONCILE_SECONDS - 1
+
+
+@pytest.mark.parametrize("renewal", [False, True])
+async def test_stricter_stage_before_the_write_blocks_the_old_command(coordinator, hass, renewal):
+    enable_writes(coordinator, hass)
+    with_source(coordinator)
+    coordinator.device.async_read.return_value.update({SOC: 79, TEMP: 22})
+    if renewal:
+        make_renewal(coordinator)
+    # Decision at stage 1 (1280 W); stage 3 (256 W) arrives before the release.
+    writes, holds = fake_device(coordinator, hass, during_write=[3.56])
+    data = await cycle(coordinator, hass, 3.46)
+    assert data["mode"] == "Akku Netzladen"
+    assert writes == []
+    assert data["command_result_this_update"] == "superseded"
+    # The check judged a copy; the stored hold still is the decision's stage.
+    assert holds == [cvt.ThrottleHold(1, 79.0)]
+    assert coordinator._cell_throttle_hold == cvt.ThrottleHold(1, 79.0)
+    # The next evaluation takes the stricter ceiling and writes it.
+    writes, _ = fake_device(coordinator, hass, during_write=[])
+    data = await cycle(coordinator, hass, 3.56)
+    assert coordinator._cell_throttle_hold == cvt.ThrottleHold(3, 79.0)
+    assert data["command_result_this_update"] == "confirmed"
+    assert [mode for mode, _ in writes] == ["Akku Netzladen"]
+    for key in CHARGE_KEYS:
+        assert writes[0][1][key] <= 256
+    assert writes[0][1]["charge_power_w"] == 256
+
+
+@pytest.mark.parametrize("renewal", [False, True])
+async def test_readings_within_the_same_stage_do_not_block(coordinator, hass, renewal):
+    enable_writes(coordinator, hass)
+    with_source(coordinator)
+    coordinator.device.async_read.return_value.update({SOC: 79, TEMP: 22})
+    if renewal:
+        make_renewal(coordinator)
+    # Stage 2 (3.50 to 3.549 V) and back below its start: the hold keeps stage 2.
+    writes, _ = fake_device(coordinator, hass, during_write=[3.53, 3.505, 3.47])
+    data = await cycle(coordinator, hass, 3.51)
+    assert data["mode"] == "Akku Netzladen"
+    assert data["command_result_this_update"] == "confirmed"
+    assert writes == [("Akku Netzladen", writes[0][1])] and writes[0][1]["charge_power_w"] == 640
+
+
+async def test_source_lost_during_the_write_keeps_the_existing_rule(coordinator, hass):
+    """A valid source that fails during the write supersedes it, as before."""
+    enable_writes(coordinator, hass)
+    with_source(coordinator)
+    coordinator.device.async_read.return_value.update({SOC: 79, TEMP: 22})
+    writes, _ = fake_device(coordinator, hass, during_write=["unavailable"])
+    data = await cycle(coordinator, hass, 3.46)
+    assert writes == []
+    assert data["command_result_this_update"] == "superseded"
+
+
+@pytest.mark.parametrize("soc, watts", [(55, 2560), (75, 256)])
+async def test_source_missing_all_along_does_not_block(coordinator, hass, soc, watts):
+    """Missing before and during the write: the fail-safe ceiling is unchanged."""
+    enable_writes(coordinator, hass)
+    with_source(coordinator)
+    coordinator.device.async_read.return_value.update({SOC: soc, TEMP: 22})
+    writes, _ = fake_device(coordinator, hass, during_write=[])
+    evaluation = precharge("unavailable")
+    evaluation.states[SOC] = soc
+    with patch.object(coordinator.engine, "evaluate", return_value=evaluation):
+        data = await coordinator._async_update_data()
+    assert "cell_voltage_max" in data["source_errors"]
+    assert data["mode"] == "Akku Netzladen"
+    assert data["command_result_this_update"] == "confirmed"
+    assert writes[0][1]["charge_power_w"] == watts

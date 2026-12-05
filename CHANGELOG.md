@@ -8,8 +8,15 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ## [Unreleased]
 
-### Neu
+### Hinzugefügt
 
+- **Preise aus der EPEX-Spot-Integration.** Die Preisquelle „Entitäten“ liest jetzt
+  auch das `data`-Attribut der HACS-Integration EPEX Spot (Einträge mit
+  `start_time`, `end_time`, `price_per_kwh`). Damit lassen sich Börsenpreise
+  etwa aus Energy-Charts, SMARD oder aWATTar ohne Template-Helfer nutzen.
+  Aufschlag und MwSt werden in EPEX Spot eingestellt. Heute und morgen werden
+  wie bisher streng auf lückenlose Tage geprüft; ältere und spätere Tage im
+  Attribut werden ignoriert.
 - **Peak-Reserve mit Wärmepumpenzähler und geplantem Warmwasserlauf (#248).**
   Mit separatem Wärmepumpenzähler fiel die profilbasierte Peak-Reserve bisher
   komplett auf den eingestellten Ersatzverbrauch zurück. Sie verwendet jetzt das

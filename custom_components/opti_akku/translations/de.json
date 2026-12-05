@@ -144,7 +144,7 @@
       },
       "tariff": {
         "title": "Stromtarif",
-        "description": "Tibber übernimmt datierte Preise aus deiner bereits eingerichteten HA-Integration. Im nächsten Schritt bestätigst du dein Zuhause und den Euro-Tarif. Bei anderen Anbietern beide Preisentitäten auswählen; today/tomorrow müssen vollständige Intervalle mit Start, Ende und Zeitzone enthalten. Ohne Preisoptimierung Entitäten wählen und beide Preisfelder leer lassen. Feste Zeitfenster: Im nächsten Schritt trägst du die täglichen Fenster deines Tarifs mit Beginn, Ende und Preis ein, etwa für ein günstiges Nachtfenster.",
+        "description": "Tibber übernimmt datierte Preise aus deiner bereits eingerichteten HA-Integration. Im nächsten Schritt bestätigst du dein Zuhause und den Euro-Tarif. Bei anderen Anbietern beide Preisentitäten auswählen; today/tomorrow müssen vollständige Intervalle mit Start, Ende und Zeitzone enthalten. Für die EPEX-Spot-Integration (HACS) in beiden Feldern ihren Sensor „Total Price“ wählen. Ohne Preisoptimierung Entitäten wählen und beide Preisfelder leer lassen. Feste Zeitfenster: Im nächsten Schritt trägst du die täglichen Fenster deines Tarifs mit Beginn, Ende und Preis ein, etwa für ein günstiges Nachtfenster.",
         "data": {
           "price_current": "Aktueller Strompreis",
           "price_series": "Preisreihe heute/morgen",
@@ -830,7 +830,7 @@
       },
       "tariff": {
         "title": "Stromtarif",
-        "description": "Tibber übernimmt datierte Preise aus deiner bereits eingerichteten HA-Integration. Im nächsten Schritt bestätigst du dein Zuhause und den Euro-Tarif. Bei anderen Anbietern beide Preisentitäten auswählen; today/tomorrow müssen vollständige Intervalle mit Start, Ende und Zeitzone enthalten. Ohne Preisoptimierung Entitäten wählen und beide Preisfelder leer lassen. Feste Zeitfenster: Im nächsten Schritt trägst du die täglichen Fenster deines Tarifs mit Beginn, Ende und Preis ein, etwa für ein günstiges Nachtfenster.",
+        "description": "Tibber übernimmt datierte Preise aus deiner bereits eingerichteten HA-Integration. Im nächsten Schritt bestätigst du dein Zuhause und den Euro-Tarif. Bei anderen Anbietern beide Preisentitäten auswählen; today/tomorrow müssen vollständige Intervalle mit Start, Ende und Zeitzone enthalten. Für die EPEX-Spot-Integration (HACS) in beiden Feldern ihren Sensor „Total Price“ wählen. Ohne Preisoptimierung Entitäten wählen und beide Preisfelder leer lassen. Feste Zeitfenster: Im nächsten Schritt trägst du die täglichen Fenster deines Tarifs mit Beginn, Ende und Preis ein, etwa für ein günstiges Nachtfenster.",
         "data": {
           "price_current": "Aktueller Strompreis",
           "price_series": "Preisreihe heute/morgen",

@@ -546,10 +546,12 @@ template_blocks:
          has_value('sensor.opti_battery_capacity_kwh') }}
     state: |
       {% set soc       = states('sensor.opti_soc') | float(50) %} {% set temp      = states('sensor.opti_battery_temp') | float(25) %} {% set cap       = states('sensor.opti_battery_capacity_kwh') | float(12.8) * 1000 %} {% set max_helper = states('input_number.akkusteuerung_max_ladestaerke') | float(3000) %} {% set score     = states('sensor.opti_forecast_score') | int(10) %} {# fehlender Forecast → konservativ/schonend (Score≥5 = GENTLE) #} {% set strategie_grund = state_attr('sensor.opti_strategie_vorschau', 'grund') | default('', true) %} {# Watchdog allein bedeutet nur "faellig". Erst der paritaetsgetestete
-         Vorschau-Grund bestaetigt, dass kein hoeherer Strategie-Zweig gewann. #}
+         Vorschau-Grund bestaetigt, dass kein hoeherer Strategie-Zweig gewann. Bei
+         faelligem PV-Balancing laedt auch die Peak-Leiter ueber maxsoc (#277),
+         dort gilt der Taper ebenso. #}
       {% set balancing = (states('sensor.opti_balancing_watchdog') in ['pv', 'netz']
                            or is_state('binary_sensor.opti_balancing_haltefenster_aktiv', 'on'))
-                         and strategie_grund[0:18] == 'Balancing-Watchdog' %}
+                         and (strategie_grund[0:18] == 'Balancing-Watchdog' or (is_state('sensor.opti_balancing_watchdog', 'pv') and strategie_grund[0:13] == 'Peak-Leiter L')) %}
 
       {% if temp >= 50 or temp <= -5 %}
         0
@@ -622,7 +624,7 @@ template_blocks:
       branch: |
         {% set soc       = states('sensor.opti_soc') | float(50) %} {% set temp      = states('sensor.opti_battery_temp') | float(25) %} {% set cap       = states('sensor.opti_battery_capacity_kwh') | float(12.8) * 1000 %} {% set max_helper = states('input_number.akkusteuerung_max_ladestaerke') | float(3000) %} {% set score     = states('sensor.opti_forecast_score') | int(10) %} {% set strategie_grund = state_attr('sensor.opti_strategie_vorschau', 'grund') | default('', true) %} {% set balancing = (states('sensor.opti_balancing_watchdog') in ['pv', 'netz']
                            or is_state('binary_sensor.opti_balancing_haltefenster_aktiv', 'on'))
-                           and strategie_grund[0:18] == 'Balancing-Watchdog' %}
+                           and (strategie_grund[0:18] == 'Balancing-Watchdog' or (is_state('sensor.opti_balancing_watchdog', 'pv') and strategie_grund[0:13] == 'Peak-Leiter L')) %}
         {% if temp >= 50 or temp <= -5 %}
           Akkutemperatur {{ temp | round(1) }} °C außerhalb -5 bis 50 °C → Ergebnis 0 W
         {% else %}

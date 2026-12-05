@@ -39,9 +39,11 @@ Stand 05.12.2026 (2026.12-beta1):
 - **Silber vollständig:** Mit #249 ist auch `log-when-unavailable` erfüllt.
 - **P0 offen:** #151 (SMA-Hardware und Ausfallverhalten) ist der längste Pfad.
   #155 ist erledigt. Für #222 fehlt der Live-Nachweis einer Nacht mit Netzladen
-  trotz Standby; der Wintermodus-Fix (#270) ist in 2026.12-beta1. Vor dem
-  Feature-Freeze sollen noch die Fehler #277 (#278) und #276 behoben sein.
-  Vorschlag: Feature-Freeze ab 2026.12-beta2.
+  trotz Standby; der Wintermodus-Fix (#270) ist in 2026.12-beta1.
+- **Feature-Freeze ab 2026.12-beta2** (entschieden 05.12.2026). In beta2 kommen
+  noch die Fehlerkorrekturen #277 (#278) und #276 sowie die Ladedrossel nach
+  höchster Zellspannung (Schutz vor BMS-Überspannung). Danach nur noch
+  Fehlerkorrekturen bis zur stabilen Version.
 - **Preisquellen:** Tibber, Preisentitäten (seit 2026.12-beta1 auch das
   `data`-Attribut der HACS-Integration EPEX Spot, #279) und feste Zeitfenster.
 - **CI:** Getestet wird gegen HA 2026.9.1 (Mindestversion) und 2026.10.4. Ein
@@ -153,7 +155,7 @@ sofort mit `.1` korrigieren statt das Release zu ersetzen.
 Stand 05.12.2026; P1 und P3 (bis auf 3.4) sind erledigt.
 
 1. Abnahmen aus #85 laufen parallel zu allem Folgenden, vor allem #151; sie sind der längste Pfad.
-2. 2026.12-beta2 mit den Fehlerkorrekturen #277 (#278) und #276.
-3. Unterstützungsumfang (0.3) im README festlegen, danach Feature-Freeze und RC-Phase (0.2).
+2. 2026.12-beta2 mit den Fehlerkorrekturen #277 (#278) und #276 und der Zellspannungs-Drossel; ab dann Feature-Freeze.
+3. Unterstützungsumfang (0.3) im README festlegen, danach RC-Phase (0.2) mit Mindestlaufzeit auf einer echten Anlage.
 4. Wenn #85 abgehakt und die RC-Phase ohne neuen Befund durchlaufen ist: `.0` mit Freigabeprüfung.
 5. Danach die Restpunkte aus #264, geparkte Funktionen (#136, #137, #248/#250, #260), P2, 3.4 und Distribution.

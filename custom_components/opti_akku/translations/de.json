@@ -128,7 +128,9 @@
           "akkusteuerung_wr_ac_ueberschuss_grenze": "AC-Überschussgrenze",
           "opti_manuelle_ladegrenze": "Prognoseunabhängige Ladegrenze (vorübergehend)",
           "charge_curve": "Ladekurve (optional)",
-          "opti_standby_reserve_soc": "Standby-Reserve vor Netzladen"
+          "opti_standby_reserve_soc": "Standby-Reserve vor Netzladen",
+          "cell_voltage_max": "Höchste Zellspannung (optional, z. B. BYD BMU)",
+          "opti_zellspannung_drossel_v": "Zellspannungs-Drossel ab (V)"
         },
         "data_description": {
           "minsoc": "Untere Grenze, bis zu der die Strategie den Akku entlädt. Standard 10 %.",
@@ -139,7 +141,9 @@
           "akkusteuerung_wr_ac_ueberschuss_grenze": "0 schaltet die Funktion aus. Sinnvoll, wenn die PV-Leistung die AC-Leistung des Wechselrichters übersteigt und mittags abgeregelt wird. Dann lädt der Akku oberhalb der Grenze aus dem Überschuss, sofern PV-Überschussladen erlaubt ist. Vorschlag für das erkannte Modell: {ac_limit_suggestion}. Der Wert wird nicht automatisch übernommen.",
           "opti_manuelle_ladegrenze": "Nutzt vorübergehend die maximale Ladeleistung statt der prognoseabhängigen Staffelung. Temperatur-, SoC- und Balancing-Grenzen bleiben wirksam. Nach einem Neustart oder Neuladen wieder aus, außer beim Neuladen nach dem Aktivieren einer Opti-Entität.",
           "charge_curve": "Bis zu fünf Punkte aus Ladestand und maximaler Ladeleistung. Ab dem Ladestand eines Punkts gilt seine Leistung als Obergrenze; fällt der Ladestand, hält ein Punkt seine Leistung, bis der Ladestand 2 Prozentpunkte darunter liegt. Unterhalb dieses Bands des ersten Punkts begrenzt die Kurve nicht. Beispiel: ab 85 % 4000 W, ab 93 % 3000 W, ab 99 % 250 W, bei 100 % 70 W. Sie gilt in jedem Modus, auch in manuellen Modi und beim Netzladen, und senkt nur ab: Temperatur, Balancing und maximale Ladeleistung bleiben wirksam, und eine PV-Spitze hebt sie nicht auf. Die Leistung darf mit steigendem Ladestand nicht steigen. 0 W sperrt das Laden ab diesem Punkt. Leer lassen für unverändertes Verhalten.",
-          "opti_standby_reserve_soc": "Nur SMA STP SE. Nachts mit leerem Akku geht der Wechselrichter in Standby und nimmt bis zum Morgen keine Befehle an. Ist vor Sonnenaufgang Netzladen geplant, beendet Opti Akku das Entladen bei diesem Ladestand, damit der Wechselrichter wach bleibt; in allen anderen Nächten darf der Akku weiter bis zum minimalen Ladestand entladen. Ohne Wirkung, wenn der minimale Ladestand gleich hoch oder höher ist. 0 schaltet die Reserve aus."
+          "opti_standby_reserve_soc": "Nur SMA STP SE. Nachts mit leerem Akku geht der Wechselrichter in Standby und nimmt bis zum Morgen keine Befehle an. Ist vor Sonnenaufgang Netzladen geplant, beendet Opti Akku das Entladen bei diesem Ladestand, damit der Wechselrichter wach bleibt; in allen anderen Nächten darf der Akku weiter bis zum minimalen Ladestand entladen. Ohne Wirkung, wenn der minimale Ladestand gleich hoch oder höher ist. 0 schaltet die Reserve aus.",
+          "cell_voltage_max": "Schnell aktualisierter Sensor der höchsten Zellspannung (V oder mV), etwa von einer BYD-BMU. Werte älter als 180 Sekunden gelten als veraltet. Nötig für die Zellspannungs-Drossel.",
+          "opti_zellspannung_drossel_v": "Senkt die Ladeleistung in jedem Modus, sobald die höchste Zelle diese Spannung erreicht: 10 % der Kapazität pro Stunde, ab +50 mV 5 %, ab +100 mV 2 %. Eine erreichte Stufe bleibt, bis der Ladestand 2 Prozentpunkte unter seinen seitdem höchsten Wert gefallen ist. Fehlt die eingetragene Quelle oder ist sie veraltet, gilt ab 60 % Ladestand die strengste Stufe. 0 = aus, sonst 3,35 bis 3,50 V; Standard 3,45 V. Ohne Quelle für die höchste Zellspannung ändert sich nichts."
         }
       },
       "tariff": {
@@ -814,7 +818,9 @@
           "akkusteuerung_wr_ac_ueberschuss_grenze": "AC-Überschussgrenze",
           "opti_manuelle_ladegrenze": "Prognoseunabhängige Ladegrenze (vorübergehend)",
           "charge_curve": "Ladekurve (optional)",
-          "opti_standby_reserve_soc": "Standby-Reserve vor Netzladen"
+          "opti_standby_reserve_soc": "Standby-Reserve vor Netzladen",
+          "cell_voltage_max": "Höchste Zellspannung (optional, z. B. BYD BMU)",
+          "opti_zellspannung_drossel_v": "Zellspannungs-Drossel ab (V)"
         },
         "data_description": {
           "minsoc": "Untere Grenze, bis zu der die Strategie den Akku entlädt. Standard 10 %.",
@@ -825,7 +831,9 @@
           "akkusteuerung_wr_ac_ueberschuss_grenze": "0 schaltet die Funktion aus. Sinnvoll, wenn die PV-Leistung die AC-Leistung des Wechselrichters übersteigt und mittags abgeregelt wird. Dann lädt der Akku oberhalb der Grenze aus dem Überschuss, sofern PV-Überschussladen erlaubt ist. Vorschlag für das erkannte Modell: {ac_limit_suggestion}. Der Wert wird nicht automatisch übernommen.",
           "opti_manuelle_ladegrenze": "Nutzt vorübergehend die maximale Ladeleistung statt der prognoseabhängigen Staffelung. Temperatur-, SoC- und Balancing-Grenzen bleiben wirksam. Nach einem Neustart oder Neuladen wieder aus, außer beim Neuladen nach dem Aktivieren einer Opti-Entität.",
           "charge_curve": "Bis zu fünf Punkte aus Ladestand und maximaler Ladeleistung. Ab dem Ladestand eines Punkts gilt seine Leistung als Obergrenze; fällt der Ladestand, hält ein Punkt seine Leistung, bis der Ladestand 2 Prozentpunkte darunter liegt. Unterhalb dieses Bands des ersten Punkts begrenzt die Kurve nicht. Beispiel: ab 85 % 4000 W, ab 93 % 3000 W, ab 99 % 250 W, bei 100 % 70 W. Sie gilt in jedem Modus, auch in manuellen Modi und beim Netzladen, und senkt nur ab: Temperatur, Balancing und maximale Ladeleistung bleiben wirksam, und eine PV-Spitze hebt sie nicht auf. Die Leistung darf mit steigendem Ladestand nicht steigen. 0 W sperrt das Laden ab diesem Punkt. Leer lassen für unverändertes Verhalten.",
-          "opti_standby_reserve_soc": "Nur SMA STP SE. Nachts mit leerem Akku geht der Wechselrichter in Standby und nimmt bis zum Morgen keine Befehle an. Ist vor Sonnenaufgang Netzladen geplant, beendet Opti Akku das Entladen bei diesem Ladestand, damit der Wechselrichter wach bleibt; in allen anderen Nächten darf der Akku weiter bis zum minimalen Ladestand entladen. Ohne Wirkung, wenn der minimale Ladestand gleich hoch oder höher ist. 0 schaltet die Reserve aus."
+          "opti_standby_reserve_soc": "Nur SMA STP SE. Nachts mit leerem Akku geht der Wechselrichter in Standby und nimmt bis zum Morgen keine Befehle an. Ist vor Sonnenaufgang Netzladen geplant, beendet Opti Akku das Entladen bei diesem Ladestand, damit der Wechselrichter wach bleibt; in allen anderen Nächten darf der Akku weiter bis zum minimalen Ladestand entladen. Ohne Wirkung, wenn der minimale Ladestand gleich hoch oder höher ist. 0 schaltet die Reserve aus.",
+          "cell_voltage_max": "Schnell aktualisierter Sensor der höchsten Zellspannung (V oder mV), etwa von einer BYD-BMU. Werte älter als 180 Sekunden gelten als veraltet. Nötig für die Zellspannungs-Drossel.",
+          "opti_zellspannung_drossel_v": "Senkt die Ladeleistung in jedem Modus, sobald die höchste Zelle diese Spannung erreicht: 10 % der Kapazität pro Stunde, ab +50 mV 5 %, ab +100 mV 2 %. Eine erreichte Stufe bleibt, bis der Ladestand 2 Prozentpunkte unter seinen seitdem höchsten Wert gefallen ist. Fehlt die eingetragene Quelle oder ist sie veraltet, gilt ab 60 % Ladestand die strengste Stufe. 0 = aus, sonst 3,35 bis 3,50 V; Standard 3,45 V. Ohne Quelle für die höchste Zellspannung ändert sich nichts."
         }
       },
       "tariff": {
@@ -2040,6 +2048,9 @@
       },
       "state_pv_dc_b_w": {
         "name": "PV-Leistung String B"
+      },
+      "state_cell_voltage_max_v": {
+        "name": "Höchste Zellspannung"
       }
     },
     "button": {
@@ -2152,6 +2163,9 @@
       },
       "opti_standby_reserve_soc": {
         "name": "Standby-Reserve vor Netzladen"
+      },
+      "opti_zellspannung_drossel_v": {
+        "name": "Zellspannungs-Drossel"
       }
     }
   },
@@ -2361,6 +2375,9 @@
     },
     "switch_value_invalid": {
       "message": "Schalter benötigen einen Wahrheitswert."
+    },
+    "cell_voltage_throttle_invalid": {
+      "message": "Die Zellspannungs-Drossel muss 0 (aus) oder 3,35 bis 3,50 V betragen."
     }
   },
   "issues": {

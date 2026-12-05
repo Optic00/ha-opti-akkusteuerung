@@ -197,7 +197,7 @@ def _huawei_entities(hass: Any, device_id: str, entry_id: str, domain: str = "se
 
 # The same sections power first-time setup and the editable options menu.
 SETTING_GROUPS = {
-    "battery": ["minsoc", "maxsoc", "opti_standby_reserve_soc", "akkusteuerung_max_ladestaerke", "akkusteuerung_max_entladestaerke", "opti_pv_ueberschuss_ladung", "akkusteuerung_wr_ac_ueberschuss_grenze", "opti_manuelle_ladegrenze"],
+    "battery": ["minsoc", "maxsoc", "opti_standby_reserve_soc", "akkusteuerung_max_ladestaerke", "akkusteuerung_max_entladestaerke", "opti_pv_ueberschuss_ladung", "akkusteuerung_wr_ac_ueberschuss_grenze", "opti_manuelle_ladegrenze", "opti_zellspannung_drossel_v"],
     "tariff": ["ladepreis", "mindestpreisdifferenz_lade_entladepreis", "opti_einspeiseverguetung_ct", "opti_netzlade_spread_ct", "opti_peak_min_aufschlag_ct", "opti_halte_spread_ct", "hausakku_aus_netz_laden"],
     "forecast": ["opti_forecast_optimismus", "opti_peak_verbrauch_kw", "opti_prognose_netzladen"],
     "ev": ["opti_ev_akku_pause"],
@@ -207,6 +207,7 @@ SETTING_GROUPS = {
 _GROUPED = {key for keys in SETTING_GROUPS.values() for key in keys}
 SETTING_GROUPS["advanced"] = [key.split(".", 1)[1] for key in (*NUMBER_DEFINITIONS, *SWITCH_DEFINITIONS) if key.split(".", 1)[1] not in _GROUPED]
 SOURCE_GROUPS = {"sources": ["house_consumption", "pv_generation", "pv_power"],
+                 "battery": ["cell_voltage_max"],
                  "tariff": ["price_current", "price_series"],
                  "forecast": ["forecast_today", "forecast_tomorrow", "forecast_remaining"],
                  "ev": list(EV_SOURCE_KEYS), "balancing": ["cell_spread", "cell_voltage_min"]}
@@ -576,7 +577,7 @@ class WizardSections:
         return str(self._draft["sources"].get("price_current", "—"))
 
     async def _validate_final_sources(self, settings: dict) -> bool:
-        sections = ["ev"]
+        sections = ["battery", "ev"]
         if self._draft.get("strategy_enabled", True):
             sections[:0] = ["sources", "tariff", "forecast", "balancing"]
         if self._draft.get("strategy_enabled", True) and self._draft.get("price_provider") == "fixed_windows":

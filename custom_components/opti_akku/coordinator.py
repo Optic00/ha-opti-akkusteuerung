@@ -1505,6 +1505,12 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # error hides the branch ("unknown"), so treat it the same way.
             params["min_charge_w"] = 0
             charge_power_limits.append("Preisspitze: Laden nur aus PV-Überschuss")
+        if (self.manual_mode is None and mode == "Akku Dynamisch"
+                and result.decision_id == "balancing_pv"):
+            # Overdue PV balancing in an expensive slot (#277): charge only
+            # from PV surplus, never pull expensive grid power for the cycle.
+            params["min_charge_w"] = 0
+            charge_power_limits.append("Balancing im teuren Slot: Laden nur aus PV-Überschuss")
         if self.manual_mode is None and result.decision_id == "balancing_hold":
             params["min_charge_w"] = 0
             charge_power_limits.append("Balancing-Haltefenster: kein Mindestladen aus dem Netz")

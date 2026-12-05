@@ -27,9 +27,18 @@ updates:
       # Mindestversion in requirements-test.txt nicht von der Testversion
       # in requirements-test-ha-*.txt unterscheiden und hob sonst beide an
       # (#268). Neue HA-Testversion erst, wenn
-      # pytest-homeassistant-custom-component sie unterstützt.
+      # pytest-homeassistant-custom-component sie unterstützt. Ignoriert werden
+      # nur Versions-Updates; Sicherheits-PRs bleiben möglich.
       - dependency-name: homeassistant
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
       - dependency-name: pytest-homeassistant-custom-component
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
     groups:
       test-tooling:
         patterns:

@@ -157,3 +157,30 @@ def test_watchdog_keeps_reserved_peak_energy_in_expensive_slot(decision_engine, 
     result = decision_engine.evaluate(states, peak_attrs(), NOW)
     check(result, "balancing_pv", "Akku nur Laden")
     assert result.reason == "Balancing-Watchdog (PV-Vollladung)"
+
+
+@pytest.mark.parametrize("level,peak", [("VERY_EXPENSIVE", "on"), ("EXPENSIVE", "on"),
+                                        ("VERY_EXPENSIVE", "off"), ("EXPENSIVE", "off")])
+@pytest.mark.parametrize("mode,expected", [("Akku nur Laden", "Akku nur Laden"),
+                                           ("Akku Dynamisch", "Akku Dynamisch")])
+def test_done_soc_hold_band_against_flapping(decision_engine, level, peak, mode, expected):
+    # Codex-Re-Review PR 278: knapp unter dem Done-SoC hält eine laufende Bestätigung
+    # 1 Punkt Band, statt sofort wieder zu entladen.
+    states = day_states(**{WATCHDOG: "pv", "sensor.opti_soc": "99",
+                           "input_select.akkusteuerung_modus": mode,
+                           "sensor.opti_price_level": level,
+                           "binary_sensor.opti_peak_reserve_aktiv": peak,
+                           "sensor.opti_peak_reserve_soc": "30"})
+    result = decision_engine.evaluate(states, peak_attrs(), NOW)
+    assert result.mode == expected
+    assert result.states["sensor.opti_strategie_vorschau"] == expected
+    if expected == "Akku nur Laden":
+        assert result.decision_id == "balancing_pv"
+
+
+def test_done_soc_hold_band_ends_one_point_below(decision_engine):
+    states = day_states(**{WATCHDOG: "pv", "sensor.opti_soc": "98",
+                           "input_select.akkusteuerung_modus": "Akku nur Laden",
+                           "sensor.opti_price_level": "VERY_EXPENSIVE"})
+    result = decision_engine.evaluate(states, {}, NOW)
+    check(result, "balancing_pv", "Akku Dynamisch")

@@ -296,9 +296,9 @@ strategy:
       - alias: Keine laufende Done-SoC-Bestaetigung des Balancings
         condition: template
         value_template: |-
-          {% set soc = states('sensor.opti_soc') | float(-1) %} {% set done = states('input_number.opti_balancing_done_soc') | float(100) %}
+          {% set soc = states('sensor.opti_soc') | float(-1) %} {% set done = states('input_number.opti_balancing_done_soc') | float(100) %} {% set band = 1 if is_state('input_select.akkusteuerung_modus', 'Akku nur Laden') else 0 %}
           {{ not (is_state('sensor.opti_balancing_watchdog', 'pv') and soc >= 0
-                  and (soc > done or (done >= 100 and soc >= done))) }}
+                  and (soc > done - band or (done >= 100 and soc >= done - band))) }}
       sequence:
       - action: input_select.select_option
         decision_id: peak_l1
@@ -351,9 +351,9 @@ strategy:
       - alias: Keine laufende Done-SoC-Bestaetigung des Balancings
         condition: template
         value_template: |-
-          {% set soc = states('sensor.opti_soc') | float(-1) %} {% set done = states('input_number.opti_balancing_done_soc') | float(100) %}
+          {% set soc = states('sensor.opti_soc') | float(-1) %} {% set done = states('input_number.opti_balancing_done_soc') | float(100) %} {% set band = 1 if is_state('input_select.akkusteuerung_modus', 'Akku nur Laden') else 0 %}
           {{ not (is_state('sensor.opti_balancing_watchdog', 'pv') and soc >= 0
-                  and (soc > done or (done >= 100 and soc >= done))) }}
+                  and (soc > done - band or (done >= 100 and soc >= done - band))) }}
       sequence:
       - action: input_select.select_option
         decision_id: peak_l2
@@ -388,12 +388,13 @@ strategy:
           # In teuren Slots haelt der Watchdog den Akku nicht gegen teuren
           # Netzbezug (wie die Haltefenster-Zweige): Dynamisch laedt PV weiter
           # ueber maxsoc bis zum Abschluss, entlaedt aber bei Defizit (#277).
-          # Laeuft die Done-SoC-Bestaetigung (SoC am Ziel), bei EV-Sperre,
+          # Laeuft die Done-SoC-Bestaetigung (SoC am Ziel, 1 Punkt Halteband gegen
+          # Flattern an der Grenze), bei EV-Sperre,
           # Extrempreis-Reserve oder aktiver (bzw. unbekannter) Peak-Reserve bleibt
           # 'nur Laden': ist die Reserve aktiv und L1/L2 greifen nicht, liegt der
           # SoC in der fuer die Spitze reservierten Energie.
           option: |-
-            {% set soc = states('sensor.opti_soc') | float(-1) %} {% set done = states('input_number.opti_balancing_done_soc') | float(100) %} {% set am_ziel = soc > done or (done >= 100 and soc >= done) %} {% set ev = is_state('input_boolean.opti_ev_akku_pause', 'on')
+            {% set soc = states('sensor.opti_soc') | float(-1) %} {% set done = states('input_number.opti_balancing_done_soc') | float(100) %} {% set band = 1 if is_state('input_select.akkusteuerung_modus', 'Akku nur Laden') else 0 %} {% set am_ziel = soc > done - band or (done >= 100 and soc >= done - band) %} {% set ev = is_state('input_boolean.opti_ev_akku_pause', 'on')
               and is_state('binary_sensor.opti_ev_schnellladung', 'on') %}
             {{ 'Akku Dynamisch'
                if states('sensor.opti_price_level') in ['EXPENSIVE', 'VERY_EXPENSIVE']

@@ -20,6 +20,16 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   ausgefallen, gilt ab 60 % SoC die strengste Stufe. Ohne Quelle ändert sich nichts.
   Eine erreichte Stufe übersteht einen Neustart, und ein unplausibler Wert
   (etwa eine Packspannung) erscheint als Quellenfehler.
+- **Peak-Reserve mit Wärmepumpenzähler und geplantem Warmwasserlauf (#248).**
+  Mit separatem Wärmepumpenzähler fiel die profilbasierte Peak-Reserve bisher
+  komplett auf den eingestellten Ersatzverbrauch zurück. Sie verwendet jetzt das
+  gelernte Stundenprofil aus Grundlast und Wärmepumpe. Neu ist außerdem eine
+  optionale Quelle für den nächsten geplanten Warmwasserstart (Zeitstempel-Sensor
+  oder `input_datetime`) mit einstellbarer Laufdauer. Opti bucht die kWh je Zyklus
+  dann in die Stunden, in denen der Lauf tatsächlich stattfindet, statt in die
+  gelernte Uhrzeit. Ist die Quelle unbekannt, abgelaufen oder mehr als 24 Stunden
+  entfernt, bleibt der gelernte Warmwasseranteil. Ohne die neue Quelle und ohne
+  Wärmepumpenzähler ändert sich nichts.
 
 ## [2026.12-beta1] - 2026-12-05
 
@@ -32,16 +42,6 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   Aufschlag und MwSt werden in EPEX Spot eingestellt. Heute und morgen werden
   wie bisher streng auf lückenlose Tage geprüft; ältere und spätere Tage im
   Attribut werden ignoriert.
-- **Peak-Reserve mit Wärmepumpenzähler und geplantem Warmwasserlauf (#248).**
-  Mit separatem Wärmepumpenzähler fiel die profilbasierte Peak-Reserve bisher
-  komplett auf den eingestellten Ersatzverbrauch zurück. Sie verwendet jetzt das
-  gelernte Stundenprofil aus Grundlast und Wärmepumpe. Neu ist außerdem eine
-  optionale Quelle für den nächsten geplanten Warmwasserstart (Zeitstempel-Sensor
-  oder `input_datetime`) mit einstellbarer Laufdauer. Opti bucht die kWh je Zyklus
-  dann in die Stunden, in denen der Lauf tatsächlich stattfindet, statt in die
-  gelernte Uhrzeit. Ist die Quelle unbekannt, abgelaufen oder mehr als 24 Stunden
-  entfernt, bleibt der gelernte Warmwasseranteil. Ohne die neue Quelle und ohne
-  Wärmepumpenzähler ändert sich nichts.
 
 ### Behoben
 

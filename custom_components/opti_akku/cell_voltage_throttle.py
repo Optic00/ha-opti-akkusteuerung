@@ -31,6 +31,7 @@ The ceiling only lowers values, in every mode, like the charge curve.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import math
 
@@ -61,7 +62,10 @@ class ThrottleHold:
 def _finite(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # an int beyond float range from a damaged store
+        return None
     return number if math.isfinite(number) else None
 
 
@@ -102,9 +106,20 @@ def restore(data: object) -> ThrottleHold | None:
     return ThrottleHold(stage, peak)
 
 
-def stricter(fresh: tuple[float, str] | None, captured: tuple[float, str] | None) -> bool:
-    """True when a fresh ceiling is lower than the one a command was built with."""
-    return fresh is not None and (captured is None or fresh[0] < captured[0])
+CHARGE_KEYS = ("charge_power_w", "charge_setpoint_w", "max_charge_w", "min_charge_w")
+
+
+def stricter(fresh: tuple[float, str] | None, params: Mapping[str, object]) -> bool:
+    """True when a fresh ceiling is below the charge power a command carries.
+
+    Compares with the effective charge parameters, not with the earlier
+    ceiling: a pause, discharge or small charge command already below the
+    new ceiling stays valid.
+    """
+    if fresh is None:
+        return False
+    carried = [value for key in CHARGE_KEYS if (value := _finite(params.get(key))) is not None]
+    return bool(carried) and fresh[0] < max(carried)
 
 
 def advance(hold: ThrottleHold | None, *, configured: bool, start: float,

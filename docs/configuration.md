@@ -185,8 +185,9 @@ Standard 3,45 V, 0 = aus, sonst 3,35 bis 3,50 V) gelten drei Stufen:
 - Ohne Quelle oder mit 0 ändert sich nichts. Eine erreichte Stufe wird
   gespeichert und gilt nach einem Neustart weiter, auch wenn die gedrosselte
   Zelle dann schon unter der Schwelle liegt. Steigt die Zellspannung während
-  eines laufenden Schreibvorgangs in eine höhere Stufe, wird der Befehl verworfen
-  und mit der strengeren Grenze neu geschrieben.
+  eines laufenden Schreibvorgangs in eine höhere Stufe und liegt die Ladeleistung
+  des Befehls darüber, wird er verworfen; die höhere Stufe gilt dann als erreicht,
+  und der nächste Befehl nutzt die strengere Grenze.
 - Balancing erreicht weiter 100 %, nur langsamer. `charge_power_limits` nennt die
   wirksame Stufe, etwa `Zellspannungs-Drossel Stufe 1 (ab 3,45 V): 10 % der
   Kapazität bis zum Entladen`. Die **Geplante Ladeleistung** und die Planung des

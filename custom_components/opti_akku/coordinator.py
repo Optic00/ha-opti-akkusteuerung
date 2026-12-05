@@ -953,18 +953,18 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "cell": finite(states.get(cell_voltage_throttle.STATE)),
                 "soc": finite(states.get("sensor.opti_soc"))}
 
-    def _cell_throttle_limit(self, states: Mapping[str, Any], *,
-                             advance: bool = False) -> tuple[float, str] | None:
-        """Ceiling and note from the highest cell voltage.
-
-        Reads the hold only. With ``advance`` the reading is applied to a copy
-        of the hold first, to judge a fresh reading during a write.
-        """
-        hold = self._cell_throttle_hold
-        if advance:
-            hold = cell_voltage_throttle.advance(hold, **self._cell_throttle_args(states))
-        return cell_voltage_throttle.ceiling(
+    def _cell_throttle_advanced(self, states: Mapping[str, Any]) -> tuple[
+            cell_voltage_throttle.ThrottleHold | None, tuple[float, str] | None]:
+        """Hold and ceiling after applying a fresh reading to a copy of the hold."""
+        hold = cell_voltage_throttle.advance(self._cell_throttle_hold, **self._cell_throttle_args(states))
+        return hold, cell_voltage_throttle.ceiling(
             hold, **self._cell_throttle_args(states),
+            capacity_kwh=finite(states.get("sensor.opti_battery_capacity_kwh")))
+
+    def _cell_throttle_limit(self, states: Mapping[str, Any]) -> tuple[float, str] | None:
+        """Ceiling and note from the highest cell voltage; reads the hold only."""
+        return cell_voltage_throttle.ceiling(
+            self._cell_throttle_hold, **self._cell_throttle_args(states),
             capacity_kwh=finite(states.get("sensor.opti_battery_capacity_kwh")))
 
     def _update_cell_throttle_hold(self, states: Mapping[str, Any]) -> None:
@@ -1589,6 +1589,9 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         command_result = "not_attempted"
         write_failed = False
         last_write_before_command = getattr(self.device, "last_write", None)
+        # Stricter cell voltage stage seen by a write check; adopted after the
+        # write so the check itself leaves the stored hold alone (#282 review).
+        seen_cell_hold: list[cell_voltage_throttle.ThrottleHold] = []
         due = self._last_apply is None or monotonic_now - self._last_apply >= RECONCILE_SECONDS
         # Holding-phase pause writes share the incident throttle with the error path.
         failsafe_hold = self._failsafe_active and mode == "Akku Pause"
@@ -1657,8 +1660,10 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         return False
                     # A higher cell voltage stage during the write supersedes
                     # the command; it was built with the weaker ceiling (#282 review).
-                    if cell_voltage_throttle.stricter(
-                            self._cell_throttle_limit({**result.states, **fresh_states}, advance=True), cell_limit):
+                    fresh_hold, fresh_limit = self._cell_throttle_advanced({**result.states, **fresh_states})
+                    if cell_voltage_throttle.stricter(fresh_limit, params):
+                        if fresh_hold is not None:
+                            seen_cell_hold.append(fresh_hold)
                         return False
                     previously_valid = {key for key in source_keys if key not in source_errors}
                     return not (previously_valid & fresh_errors.keys())
@@ -1807,6 +1812,12 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Only a real on<->off transition or a changed latch origin forces a
         # write; a latch missing on one side (disabled strategy, first cycle)
         # waits for the routine interval.
+        if seen_cell_hold and (self._cell_throttle_hold is None
+                               or seen_cell_hold[-1].stage > self._cell_throttle_hold.stage):
+            # A stage reached by one reading applies at once, also when that
+            # reading came during a write check: otherwise noise at a stage
+            # boundary would supersede every write and lose the stage.
+            self._cell_throttle_hold = seen_cell_hold[-1]
         latch_changed = any(
             previous_latches[key] != result.states.get(key)
             and previous_latches[key] in ("on", "off") and result.states.get(key) in ("on", "off")

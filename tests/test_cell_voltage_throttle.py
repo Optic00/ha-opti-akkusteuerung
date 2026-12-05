@@ -314,11 +314,22 @@ def test_implausible_stored_peak_keeps_the_stage(peak):
     assert cvt.restore({"stage": 2, "peak_soc": peak}) == cvt.ThrottleHold(2, None)
 
 
-@pytest.mark.parametrize("fresh, captured, expected", [
-    (None, None, False), (None, (640.0, ""), False), ((640.0, ""), None, True),
-    ((256.0, ""), (640.0, ""), True), ((640.0, ""), (640.0, ""), False), ((1280.0, ""), (640.0, ""), False)])
-def test_only_a_stricter_ceiling_supersedes_a_command(fresh, captured, expected):
-    assert cvt.stricter(fresh, captured) is expected
+def charge(watts):
+    return dict.fromkeys(cvt.CHARGE_KEYS, watts)
+
+
+@pytest.mark.parametrize("fresh, params, expected", [
+    (None, charge(5000), False), ((640.0, ""), charge(5000), True), ((256.0, ""), charge(640), True),
+    ((640.0, ""), charge(640), False), ((1280.0, ""), charge(640), False),
+    # A pause or discharge command carries no charge power: nothing to supersede.
+    ((256.0, ""), charge(0), False), ((256.0, ""), {}, False),
+    ((256.0, ""), {**charge(0), "max_charge_w": 200}, False), ((100.0, ""), {**charge(0), "max_charge_w": 200}, True)])
+def test_only_a_ceiling_below_the_carried_charge_power_supersedes(fresh, params, expected):
+    assert cvt.stricter(fresh, params) is expected
+
+
+def test_damaged_stored_peak_does_not_raise():
+    assert cvt.restore({"stage": 2, "peak_soc": 10**309}) == cvt.ThrottleHold(2, None)
 
 
 @pytest.mark.parametrize("value, unit", [(410, "V"), (1.2, "V"), (4500, "mV")])
@@ -439,9 +450,9 @@ async def test_stricter_stage_before_the_write_blocks_the_old_command(coordinato
     assert data["mode"] == "Akku Netzladen"
     assert writes == []
     assert data["command_result_this_update"] == "superseded"
-    # The check judged a copy; the stored hold still is the decision's stage.
+    # The check judged a copy; the stage it saw is adopted after the write.
     assert holds == [cvt.ThrottleHold(1, 79.0)]
-    assert coordinator._cell_throttle_hold == cvt.ThrottleHold(1, 79.0)
+    assert coordinator._cell_throttle_hold == cvt.ThrottleHold(3, 79.0)
     # The next evaluation takes the stricter ceiling and writes it.
     writes, _ = fake_device(coordinator, hass, during_write=[])
     data = await cycle(coordinator, hass, 3.56)
@@ -494,3 +505,18 @@ async def test_source_missing_all_along_does_not_block(coordinator, hass, soc, w
     assert data["mode"] == "Akku Netzladen"
     assert data["command_result_this_update"] == "confirmed"
     assert writes[0][1]["charge_power_w"] == watts
+
+
+async def test_noise_at_a_stage_boundary_does_not_lose_the_stage(coordinator, hass):
+    """3.449 V at the decision, 3.451 V at the write check, then 3.449 V again."""
+    enable_writes(coordinator, hass)
+    with_source(coordinator)
+    coordinator.device.async_read.return_value.update({SOC: 79, TEMP: 22})
+    writes, _ = fake_device(coordinator, hass, during_write=[3.451])
+    data = await cycle(coordinator, hass, 3.449)
+    assert data["command_result_this_update"] == "superseded"
+    assert coordinator._cell_throttle_hold == cvt.ThrottleHold(1, 79.0)
+    writes, _ = fake_device(coordinator, hass, during_write=[3.449])
+    data = await cycle(coordinator, hass, 3.449)
+    assert data["command_result_this_update"] == "confirmed"
+    assert writes[0][1]["charge_power_w"] == 1280

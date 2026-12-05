@@ -122,15 +122,127 @@ def test_window_holds_the_battery_at_the_target():
 
 
 def test_start_band_and_latch_near_the_target():
+    """#264: inside the start band the plan holds and books no grid energy."""
     soc = 54
     report = run(now=local(15, 1, 5), price_series=night_prices(), soc=soc)
-    target = report["target_soc"]
-    assert target - ap.START_BAND < soc < target
     assert report["action"] == "hold"
+    assert report["target_soc"] == soc and report["expected_grid_kwh"] == 0
     latched = run(now=local(15, 1, 5), price_series=night_prices(), soc=soc, charging=True)
     assert latched["action"] == "charge"
+    target = latched["target_soc"]
+    assert soc < target < soc + ap.START_BAND and latched["expected_grid_kwh"] > 0
     assert run(now=local(15, 1, 5), price_series=night_prices(), soc=target,
                charging=True)["action"] == "hold"
+
+
+@pytest.mark.parametrize("charging", [False, True])
+@pytest.mark.parametrize("soc", [x / 100 for x in range(3000, 7000, 73)] + [60.06, 55.96, 56.04])
+def test_plan_and_action_agree_on_grid_energy(soc, charging):
+    """#264: a hold books no grid energy, and a plan without grid energy never charges."""
+    report = run(now=local(15, 1, 5), price_series=night_prices(), soc=soc, charging=charging)
+    if report.get("action") == "hold":
+        assert report["expected_grid_kwh"] == 0
+    if report.get("expected_grid_kwh") == 0:
+        assert report.get("action") != "charge"
+
+
+def test_split_window_holds_now_and_charges_later():
+    """With a dear quarter hour between two cheap blocks the band hold now still allows a later charge."""
+    prices = {"today": day_prices(34.0, ((1, 0), (2, 0), 20.0), ((2, 0), (2, 15), 30.0),
+                                  ((2, 15), (5, 0), 20.0))}
+    report = run(now=local(15, 1, 5), price_series=prices, soc=54)
+    assert report["action"] == "hold"
+    assert report["expected_grid_kwh"] > 0
+
+
+def test_charge_needs_a_charge_in_the_current_piece():
+    """#264: a plan whose grid energy falls after a price gap holds now."""
+    prices = {"today": day_prices(34.0, ((1, 0), (2, 0), 20.0), ((2, 0), (2, 15), 30.0),
+                                  ((2, 15), (5, 0), 20.0))}
+    for soc in (54, 55, 55.5):
+        report = run(now=local(15, 1, 5), price_series=prices, soc=soc, charging=False)
+        if report.get("action") == "charge":
+            assert soc < report["target_soc"] - ap.START_BAND
+
+
+def test_tiny_pv_residue_cannot_loop():
+    """#264: a rounding residue of PV surplus ends instead of looping forever."""
+    stored = ap._charge(1.0, 0.5, 5.0, lambda e: 3.0, 0.95, source_kw=5.6843418860808015e-17)
+    assert stored == 0.0
+    stored = ap._charge(1.0, 0.5, 5.0, lambda e: 3.0, 0.95, source_kw=1e-13)
+    assert stored == 0.0
+
+
+def test_small_step_from_2_to_1_watt_charges_on():
+    """#264: a valid 2 W -> 1 W step at 3 kWh does not stall the charge."""
+    def power(energy):
+        return 0.002 if energy < 3.0 else 0.001
+    curve = ap._curve_steps(power, 2.999, 4.0)
+    assert curve[0][1] == pytest.approx(3.0, abs=1e-6)
+    energy = 2.999
+    for _ in range(4):
+        energy += ap._charge_steps(energy, 0.25, 4.0, curve, 1.0)
+    # 0.5 h at 2 W up to 3 kWh, then 0.5 h at 1 W.
+    assert energy == pytest.approx(3.0005, abs=1e-6)
+
+
+def test_precomputed_steps_match_the_charge_curve():
+    """The step table charges exactly like the bisection path."""
+    def power(energy):
+        soc = 10 + energy * 10
+        return 4.0 if soc < 40 else 3.0 if soc < 60 else 1.5 if soc < 80 else 0.6 if soc < 95 else 0.0
+    curve = ap._curve_steps(power, -1.0, 8.5)
+    for start in (-0.5, 0.0, 2.95, 3.0, 4.99, 6.7, 8.4):
+        for hours in (0.25, 0.5, 1.0):
+            exact = ap._charge(start, hours, 8.5, power, 0.95)
+            fast = ap._charge_steps(start, hours, 8.5, curve, 0.95)
+            assert fast == pytest.approx(exact, abs=2e-4), (start, hours)
+
+
+def test_rounding_just_below_a_step_still_charges():
+    """#264: 39.99999999999999 % below a step that opens 1 kW at 40 % charges the slot."""
+    capacity, low = 6.4, 5.0
+    def power(energy):
+        return 1.0 if low + energy / capacity * 100 >= 40 else 0.0
+    start = (40 - low) / 100 * capacity - 1e-14
+    assert power(start) == 0.0
+    stored = ap._charge(start, 0.5, 6.0, power, 0.95)
+    assert stored == pytest.approx(0.5 * 0.95, abs=1e-4)
+
+
+def test_energy_below_minsoc_is_charged_first():
+    """#264: from 2 % with MinSOC 10 % the window refills 0.8 kWh more than from 10 %."""
+    low = run(now=local(15, 1, 5), price_series=night_prices(), soc=2, minsoc=10)
+    floor = run(now=local(15, 1, 5), price_series=night_prices(), soc=10, minsoc=10)
+    assert low["target_soc"] == floor["target_soc"]
+    extra = (low["expected_grid_kwh"] - floor["expected_grid_kwh"]) * MODEL.charge_efficiency
+    assert extra == pytest.approx(0.8, abs=0.02)
+
+
+def test_charge_curve_applies_within_a_piece():
+    """#264: a power drop at a SoC threshold counts inside a long piece."""
+    def power(soc):  # 4 kW below 15 %, 1 kW above (SoC in %)
+        return 4000.0 if soc < 15 else 1000.0
+    steps = [(0.5, 0.0, 20.0, True)]
+    _cost, _exp, bought, _paid = ap._simulate(
+        0.0, steps, target_kwh=5.0, room_kwh=8.5, charge_kw=lambda e: power(10 + e * 10) / 1000,
+        discharge_kw=5.0, model=MODEL, feed_in=7.0, gain_ct=2.0)
+    # 0.5 kWh stored at 4 kW (0.1316 h), the remaining 0.3684 h at 1 kW: 0.85 kWh stored.
+    assert bought == pytest.approx(0.85 / MODEL.charge_efficiency, abs=1e-3)
+
+
+def test_charging_stops_at_a_zero_watt_curve_threshold():
+    """#264: a 0 W limit from 30 % stops grid and PV charging exactly there."""
+    def power(energy):  # 10 kWh, MinSOC 0: energy 3 kWh = 30 %
+        return 3.0 if energy < 3.0 - 1e-12 else 0.0
+    _c, _e, bought, _p = ap._simulate(
+        2.9, [(1.0, 0.0, 20.0, True)], target_kwh=5.0, room_kwh=10.0, charge_kw=power,
+        discharge_kw=5.0, model=MODEL, feed_in=7.0, gain_ct=2.0)
+    assert bought == pytest.approx(0.1 / MODEL.charge_efficiency, abs=1e-6)
+    _c, exported, _b, _p = ap._simulate(
+        2.9, [(0.5, 3.0, 20.0, False)], target_kwh=0.0, room_kwh=10.0, charge_kw=power,
+        discharge_kw=5.0, model=MODEL, feed_in=7.0, gain_ct=2.0)
+    assert exported == pytest.approx(1.5 - 0.1 / MODEL.charge_efficiency, abs=1e-6)
 
 
 def test_running_window_keeps_a_slot_within_the_price_band():
@@ -138,6 +250,25 @@ def test_running_window_keeps_a_slot_within_the_price_band():
     # The 20 ct slot is over; a 20.3 ct slot is inside the band of the 20.3 ct window.
     fresh = run(now=local(15, 1, 20), price_series=prices, soc=30)
     assert fresh["action"] == "charge"
+
+
+def test_price_band_slot_is_booked_in_the_plan():
+    """#264: a slot kept by the price band carries its energy and price in the plan."""
+    prices = {"today": day_prices(34.0, ((1, 0), (1, 15), 20.0), ((1, 15), (2, 0), 20.3),
+                                  ((2, 0), (5, 0), 30.0))}
+    running = run(now=local(15, 1, 20), price_series=prices, soc=30, charging=True)
+    assert running["action"] == "charge"
+    assert running["charge_price_ct"] > 20.0
+
+
+def test_price_band_slot_is_reported_in_the_window():
+    """#264: the running 20.3 ct slot kept by the band is the first slot of the reported window."""
+    prices = {"today": day_prices(34.0, ((1, 0), (1, 15), 20.3), ((1, 15), (5, 0), 20.0))}
+    running = run(now=local(15, 1, 5), price_series=prices, soc=30, charging=True)
+    assert running["action"] == "charge"
+    assert running["first_at"] == local(15, 1).isoformat()
+    assert running["slots"][0] == local(15, 1).isoformat()
+    assert running["charge_price_ct"] > 20.0
 
 
 def test_sunny_day_only_charges_for_the_morning():
@@ -384,8 +515,11 @@ def test_hold_blocks_discharging():
     result = ap.apply(evaluation("peak_l3", "Akku Pause"), HOLD, eligible=True, timezone=TZ)
     assert result.mode == "Akku nur Laden"
     assert result.reason == "Ehrgeiziges Vorladen: Akku hält 70.5 % für den Tag"
-    holding = evaluation("default", "Akku nur Laden")
-    assert ap.apply(holding, HOLD, eligible=True, timezone=TZ) is holding
+    # #264: an unchanged 'nur Laden' is taken over, so the minimum charge power is zeroed.
+    holding = ap.apply(evaluation("default", "Akku nur Laden"), HOLD, eligible=True, timezone=TZ)
+    assert (holding.decision_id, holding.mode) == ("ambitious_precharge", "Akku nur Laden")
+    floor = evaluation("minimum_soc", "Akku nur Laden")
+    assert ap.apply(floor, HOLD, eligible=True, timezone=TZ) is floor
 
 
 def test_inactive_plan_or_ineligible_keeps_the_decision():
@@ -400,7 +534,7 @@ def test_inactive_plan_or_ineligible_keeps_the_decision():
 
 def test_standby_window_adds_the_planned_charge():
     report = {"status": "planned", "first_at": local(15, 1).isoformat(),
-              "sunrise": local(15, 7, 40).isoformat()}
+              "sunrise": local(15, 7, 40).isoformat(), "expected_grid_kwh": 2.5}
     window = ap.standby_window(report, {"status": "none"})
     assert window == {"status": "planned", "at": local(15, 1).isoformat(),
                       "kind": "ambitious_precharge", "sunrise": local(15, 7, 40).isoformat()}
@@ -409,6 +543,9 @@ def test_standby_window_adds_the_planned_charge():
     assert ap.standby_window({"status": "not_worth_it"}, {"status": "none"}) == {"status": "none"}
     late = {**report, "first_at": local(15, 8).isoformat()}
     assert ap.standby_window(late, {"status": "none"}) == {"status": "none"}
+    # #264: a pure hold plan (0 kWh) does not keep the inverter awake.
+    for grid in (0.0, None, "x"):
+        assert ap.standby_window({**report, "expected_grid_kwh": grid}, {"status": "none"}) == {"status": "none"}
 
 
 

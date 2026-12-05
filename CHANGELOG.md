@@ -19,6 +19,62 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   3,645 V und das BMS meldete Überspannung. Ist die Quelle eingetragen, aber
   ausgefallen, gilt ab 60 % SoC die strengste Stufe. Ohne Quelle ändert sich nichts.
 
+## [2026.12-beta1] - 2026-12-05
+
+### Hinzugefügt
+
+- **Preise aus der EPEX-Spot-Integration.** Die Preisquelle „Entitäten“ liest jetzt
+  auch das `data`-Attribut der HACS-Integration EPEX Spot (Einträge mit
+  `start_time`, `end_time`, `price_per_kwh`). Damit lassen sich Börsenpreise
+  etwa aus Energy-Charts, SMARD oder aWATTar ohne Template-Helfer nutzen.
+  Aufschlag und MwSt werden in EPEX Spot eingestellt. Heute und morgen werden
+  wie bisher streng auf lückenlose Tage geprüft; ältere und spätere Tage im
+  Attribut werden ignoriert.
+
+### Behoben
+
+- **Ehrgeiziges Vorladen: Plan und Aktion stimmen überein (#264).** Die Planung
+  rechnet jetzt mit demselben Startband wie die Aktion: Ein Ziel knapp über dem
+  aktuellen SoC plant sie nicht mehr ein, wenn die Aktion dort ohnehin hält.
+  Ein laufendes Laden, das ein Preisband-Slot fortsetzt, geht mit Energie und
+  Preis in die Rechnung ein. Energie unter MinSOC wird mitgezählt, und die
+  Ladekennlinie gilt auch innerhalb eines Preisslots.
+- **Huawei: „Akku nur Laden“ folgt der berechneten Ladeleistung.** Wie bei SMA
+  begrenzt jetzt auch bei Huawei die Ladeleistung der Strategie das Laden in
+  „Akku nur Laden“, etwa die Temperaturdrossel oder die 200 W im
+  Balancing-Haltefenster. Bisher lud Huawei dort mit der Maximalleistung.
+- **Ehrgeiziges Vorladen: zwei Steuerfehler aus #264.** Hält der Plan einen Akku,
+  der schon auf „Akku nur Laden“ steht, übernimmt er jetzt die Entscheidung, damit
+  eine konfigurierte Mindestladeleistung keinen Netzstrom zieht (außer bei
+  aktivem MinSOC-Schutz). Ein reiner Halteplan ohne Netzenergie hält den SMA-Wechselrichter
+  nicht mehr über die Standby-Reserve wach.
+- **Balancing-Watchdog hält an dunklen Tagen nicht mehr den ganzen Tag „nur Laden“.**
+  Die PV-Vollladung fürs Balancing sperrte bisher an jedem fälligen Tag von
+  Sonnenaufgang bis Sonnenuntergang das Entladen, auch wenn die Prognose den
+  Vollstand nie erreichbar machte. Der Akku stand still, das Haus bezog Netzstrom. Jetzt
+  gilt ein Forecast-Gate: „pv“ nur, wenn der prognostizierte PV-Überschuss bis
+  Sonnenuntergang die Energie bis 100 % deckt (ein heute per Prognose
+  geöffnetes Tor hält bis 80 %, gegen Flattern). Läuft die Done-SoC-Bestätigung
+  schon, hält der Watchdog bis zum Abschluss; danach bleibt er bis zum Ende des
+  Haltetags aus, auch für Netzladen.
+  Sonst wartet der Watchdog auf einen PV-Tag oder nutzt mit
+  `opti_balancing_netzladen` auch tagsüber ein Netzfenster. Ohne konfigurierte
+  Tagesprognose bleibt das bisherige Verhalten. Fällt eine konfigurierte Prognose
+  aus oder fehlt der Sonnenuntergang, bleibt das Tor zu; ein heute schon
+  geöffnetes Tor hält weiter. Ab Intervall plus Karenz Tagen gilt der Zyklus als
+  überfällig und hält wieder ohne Tor, damit dunkle Wochen das Balancing nicht
+  unbegrenzt aufschieben. Neues Attribut `pv_gate`.
+- **Wintermodus hält teure Stunden nicht mehr an der Peak-Leiter vorbei (#222).**
+  Bei schwacher PV-Prognose für heute und morgen sperrte „SOC<80 Wintermodus“
+  das Entladen auch in teuren Stunden, sobald der SoC unter der Reserve für die
+  sehr teuren Stunden lag. Die Prüfung der Peak-Leiter, ob diese späteren
+  Stunden um mindestens den Halte-Abstand teurer sind, entfiel dabei. Bei aktiver
+  Peak-Reserve hält der Wintermodus teure Stunden jetzt nur noch, wenn der
+  Halte-Abstand erreicht ist, die Extrempreis-Reserve hält oder der aktuelle
+  Preis fehlt. Sonst entscheiden die folgenden Zweige wie ohne Wintermodus.
+  Ohne aktive Peak-Reserve und in normalen und günstigeren Stunden ändert sich
+  nichts.
+
 ## [2026.11-beta11] - 2026-11-28
 
 ### Behoben
@@ -839,7 +895,8 @@ Alle Korrekturen aus [#196](https://github.com/Optic00/ha-opti-akkusteuerung/pul
 - Frühere YAML-Lösung bleibt im Legacy-Archiv erhalten. Bestehende
   Integrationseinträge bei der Migration beibehalten.
 
-[Unreleased]: https://github.com/Optic00/ha-opti-akkusteuerung/compare/2026.11-beta11...HEAD
+[Unreleased]: https://github.com/Optic00/ha-opti-akkusteuerung/compare/2026.12-beta1...HEAD
+[2026.12-beta1]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.12-beta1
 [2026.11-beta11]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.11-beta11
 [2026.11-beta10]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.11-beta10
 [2026.11-beta9]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.11-beta9

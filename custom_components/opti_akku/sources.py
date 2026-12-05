@@ -137,7 +137,11 @@ def split_interval_list(raw: Any, now: datetime) -> tuple[list[dict[str, Any]], 
         if not isinstance(item, dict):
             raise ValueError("Undated price slots cannot identify their local day")
         start = _price_timestamp(item.get("start_time"))
-        bucket = buckets.get(dt_util.start_of_local_day(dt_util.as_local(start)))
+        try:
+            day = dt_util.start_of_local_day(dt_util.as_local(start))
+        except OverflowError as err:
+            raise ValueError("Price interval timestamp is outside the supported range") from err
+        bucket = buckets.get(day)
         if bucket is not None:
             bucket.append({"start": item.get("start_time"), "end": item.get("end_time"),
                            "price": item.get("price_per_kwh")})

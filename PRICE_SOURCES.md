@@ -67,7 +67,8 @@ morgigen Kalendertag zu. Gestern und spätere Tage, die EPEX Spot je nach Quelle
 mitliefert, werden ignoriert. Heute und, falls vorhanden, morgen gelten dieselben
 Regeln wie oben: lückenlos von Mitternacht bis Mitternacht, einheitlich 60 oder
 15 Minuten, sonst `invalid_price_series`. Die Auflösung stellt man in EPEX Spot
-unter „Duration“ ein. Die Einheit `€/kWh` wird erkannt. Hat ein Sensor sowohl
+unter „Duration“ ein. Die Einheit `€/kWh` wird erkannt; Sensoren in anderen
+Währungen wie `£/kWh` werden wie bisher mit `unsupported_unit` abgelehnt. Hat ein Sensor sowohl
 `today`/`tomorrow` als auch `data`, gelten `today`/`tomorrow`.
 
 ## Bestehende Tibber-Integration

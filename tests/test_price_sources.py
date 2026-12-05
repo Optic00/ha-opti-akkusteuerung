@@ -277,3 +277,61 @@ def test_today_bucket_wins_over_data_attribute(berlin_time):
         "data": epex_data(day, price=.1)})
     _, attrs, errors = build_inputs({}, OPTIONS, {"sensor.prices": source}, now)
     assert not errors and attrs[PRICE]["today"] == [50] * 24
+
+
+def test_epex_spot_autumn_dst_keeps_both_repeated_hours(berlin_time):
+    day = date(2026, 10, 25)
+    data = epex_data(day)
+    data[2]["price_per_kwh"], data[3]["price_per_kwh"] = 0.1, 0.5
+    now = datetime(2026, 10, 25, 12, tzinfo=BERLIN).astimezone(UTC)
+    _, attrs, errors = normalize_epex(data, now)
+    assert not errors and len(attrs[PRICE]["today"]) == 25
+    assert attrs[PRICE]["today"][2:4] == [10, 50]
+
+
+def test_epex_spot_dst_day_as_tomorrow(berlin_time):
+    day = date(2027, 3, 27)
+    now = datetime(2027, 3, 27, 15, tzinfo=BERLIN).astimezone(UTC)
+    _, attrs, errors = normalize_epex(epex_data(day, day + timedelta(days=1), minutes=15), now)
+    assert not errors and len(attrs[PRICE]["tomorrow"]) == 92
+
+
+def test_epex_spot_previous_list_after_midnight_without_new_day(berlin_time):
+    day = date(2026, 12, 5)
+    now = datetime(2026, 12, 6, 0, 5, tzinfo=BERLIN).astimezone(UTC)
+    states, attrs, errors = normalize_epex(epex_data(day), now)
+    assert states[PRICE] == "unavailable" and PRICE not in attrs
+    assert errors == {"price_series": "invalid_price_series"}
+
+
+@pytest.mark.parametrize("problem", ["empty", "swapped", "mixed_resolution", "naive", "unreadable", "overflow"])
+def test_epex_spot_more_invalid_data_rejects_the_plan(berlin_time, problem):
+    day = date(2026, 12, 5)
+    now = datetime(2026, 12, 5, 14, tzinfo=BERLIN).astimezone(UTC)
+    data = epex_data(day)
+    if problem == "empty":
+        data = []
+    elif problem == "swapped":
+        data[4], data[5] = data[5], data[4]
+    elif problem == "mixed_resolution":
+        data = data[:12] + epex_data(day, minutes=15)[48:]
+    elif problem == "naive":
+        data[0]["start_time"] = "2026-12-05T00:00:00"
+    elif problem == "unreadable":
+        data[0]["start_time"] = "gestern"
+    else:
+        data.append({"start_time": "9999-12-31T23:59:59+00:00", "end_time": "9999-12-31T23:59:59+00:00",
+                     "price_per_kwh": 0.3})
+    states, attrs, errors = normalize_epex(data, now)
+    assert states[PRICE] == "unavailable" and PRICE not in attrs
+    assert errors == {"price_series": "invalid_price_series"}
+
+
+def test_explicit_none_buckets_use_complete_tomorrow_from_data(berlin_time):
+    day = date(2026, 12, 5)
+    now = datetime(2026, 12, 5, 14, tzinfo=BERLIN).astimezone(UTC)
+    source = SimpleNamespace(state="0.3", last_reported=now, attributes={
+        "unit_of_measurement": "€/kWh", "today": None, "tomorrow": None,
+        "data": epex_data(day, price=.2) + epex_data(day + timedelta(days=1), price=.4)})
+    _, attrs, errors = build_inputs({}, OPTIONS, {"sensor.prices": source}, now)
+    assert not errors and attrs[PRICE] == {"today": [20] * 24, "tomorrow": [40] * 24}

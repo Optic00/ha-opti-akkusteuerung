@@ -1,5 +1,5 @@
-homeassistant==2026.9.1
-pytest-homeassistant-custom-component==0.13.364
+homeassistant==2026.11.3
+pytest-homeassistant-custom-component==0.13.375
 pytest-asyncio==1.4.0
 pytest-cov==7.1.0
 pytest-xdist==3.8.0

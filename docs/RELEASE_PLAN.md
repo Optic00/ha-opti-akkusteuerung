@@ -1,6 +1,9 @@
 # Release-Plan: von Beta zur stabilen Version
 
-Stand: 14.11.2026, geprüft gegen `main` auf `9bf0107` (2026.11-beta8).
+Stand: 05.12.2026, geprüft gegen `main` auf `f2a12af` (2026.12-beta1).
+Der Befund in den Tabellen stammt vom 14.11.2026 (`9bf0107`, 2026.11-beta8);
+den aktuellen Stand fasst „Umsetzungsstand“ zusammen. Versionen zählen je
+Veröffentlichungsmonat (`JJJJ.MM-betaN`), siehe `docs/development.md`.
 
 Dieses Dokument ergänzt die [Qualitäts-Roadmap #85](https://github.com/Optic00/ha-opti-akkusteuerung/issues/85).
 #85 verfolgt die fachlichen und Hardware-Abnahmen; hier stehen die formalen
@@ -31,6 +34,23 @@ Was eine stabile Version noch aufhält, sind vor allem drei Dinge:
 
 ## Umsetzungsstand
 
+Stand 05.12.2026 (2026.12-beta1):
+
+- **Silber vollständig:** Mit #249 ist auch `log-when-unavailable` erfüllt.
+- **P0 offen:** #151 (SMA-Hardware und Ausfallverhalten) ist der längste Pfad.
+  #155 ist erledigt. Für #222 fehlt der Live-Nachweis einer Nacht mit Netzladen
+  trotz Standby; der Wintermodus-Fix (#270) ist in 2026.12-beta1. Vor dem
+  Feature-Freeze sollen noch die Fehler #277 (#278) und #276 behoben sein.
+  Vorschlag: Feature-Freeze ab 2026.12-beta2.
+- **Preisquellen:** Tibber, Preisentitäten (seit 2026.12-beta1 auch das
+  `data`-Attribut der HACS-Integration EPEX Spot, #279) und feste Zeitfenster.
+- **CI:** Getestet wird gegen HA 2026.9.1 (Mindestversion) und 2026.10.4. Ein
+  Testjob für 2026.11 wartet auf ein Release von
+  `pytest-homeassistant-custom-component` für 2026.11. Dependabot hebt den
+  HA-Test-Stack deshalb nicht mehr an; er wird von Hand nachgezogen, ohne die
+  Mindestversion zu ändern.
+- **Nach der stabilen Version geparkt:** #136, #137, #248 (#250), #260.
+
 Stand 14.11.2026 nach den PRs #239 bis #244:
 
 - **P1 vollständig erledigt:** 1.1 übersetzte Ausnahmen und 1.2 Feldbeschreibungen (#242),
@@ -53,9 +73,9 @@ erledigen, **P2** bald danach, **P3** Pflege und Komfort.
 
 | # | Lücke | Nachweis | Vorschlag |
 |---|---|---|---|
-| 0.1 | Offene Abnahmen aus #85 | #85 ist die maßgebliche Checkliste. Stand 11.11.: #151 (SMA-Hardware und Ausfallverhalten), #155 (Schattenplaner gegen echten Verlauf), Mehrtagesbetrieb, getrennter Huawei-Nachweis, Restore. Dazu #222 (geplantes Netzladen darf nicht am Standby des STP SE bei 0 % scheitern), in #85 als Freigabeprüfung geführt | Bleiben in #85; stabile Version erst nach allen Haken dort, #222 eingeschlossen. Soll ein Punkt stattdessen als bekannte Grenze gelten, wird das zuerst in #85 mit geänderter Abnahme und eingeschränktem Unterstützungsumfang (0.3) festgehalten. Huawei ggf. ausdrücklich als „experimentell“ aus dem Stabilitätsversprechen ausnehmen (README nennt es schon so). |
+| 0.1 | Offene Abnahmen aus #85 | #85 ist die maßgebliche Checkliste. Stand 05.12.: #151 offen, #155 erledigt, #222 wartet auf den Live-Nachweis, dazu die Fehler #276 und #277 vor dem Feature-Freeze. Stand 11.11.: #151 (SMA-Hardware und Ausfallverhalten), #155 (Schattenplaner gegen echten Verlauf), Mehrtagesbetrieb, getrennter Huawei-Nachweis, Restore. Dazu #222 (geplantes Netzladen darf nicht am Standby des STP SE bei 0 % scheitern), in #85 als Freigabeprüfung geführt | Bleiben in #85; stabile Version erst nach allen Haken dort, #222 eingeschlossen. Soll ein Punkt stattdessen als bekannte Grenze gelten, wird das zuerst in #85 mit geänderter Abnahme und eingeschränktem Unterstützungsumfang (0.3) festgehalten. Huawei ggf. ausdrücklich als „experimentell“ aus dem Stabilitätsversprechen ausnehmen (README nennt es schon so). |
 | 0.2 | Kein Feature-Freeze vor Stabil | beta3 bis beta8 in vier Tagen, darin neue Funktionen (#219, #223, #225, #227) und ein Schreibstillstand-Fix (#229) | Release-Candidate-Phase einführen: ab einem festgelegten Beta-Tag nur noch Fehlerkorrekturen, Mindestlaufzeit z. B. 14 Tage auf mindestens einer echten Anlage ohne neuen Critical/Important-Befund. Regel in `docs/development.md` aufnehmen. Der Versionsvertrag in `tools/build_package.py` erlaubt nur `-betaN` und `.N`; entweder die RC-Phase im Beta-Schema führen oder `-rcN` dort, in `test_package.py` und im Release-Workflow (Prerelease-Kennzeichen) ergänzen. |
-| 0.3 | Stabilitätsversprechen ungeklärt | README und CHANGELOG sagen „bleibt Beta“ | Vor `.0` festlegen, was „stabil“ heißt: welche Backends/Profile unterstützt sind (SMA STP SE), was experimentell bleibt (Huawei, SBS, Sunny Island, Peak-Rangfolge steuernd) und wie Breaking Changes angekündigt werden. In README als Abschnitt „Unterstützungsumfang“. |
+| 0.3 | Stabilitätsversprechen ungeklärt | README und CHANGELOG sagen „bleibt Beta“ | Vor `.0` festlegen, was „stabil“ heißt: welche Backends/Profile unterstützt sind (SMA STP SE) und welche Preisquellen (Tibber, Preisentitäten einschließlich EPEX Spot, feste Zeitfenster), was experimentell bleibt (Huawei, SBS, Sunny Island, Ehrgeiziges Vorladen, Peak-Rangfolge steuernd) und wie Breaking Changes angekündigt werden. In README als Abschnitt „Unterstützungsumfang“. |
 
 ### P1: Lücken der Qualitätsskala, die Nutzer sehen
 
@@ -130,9 +150,10 @@ sofort mit `.1` korrigieren statt das Release zu ersetzen.
 
 ## Vorgeschlagene Reihenfolge
 
-1. Abnahmen aus #85 laufen parallel zu allem Folgenden; sie sind der längste Pfad und werden von keinem anderen Punkt aufgehalten.
-2. 1.3, 1.5 und die P3-CI-Punkte als kleine, risikoarme PRs.
-3. 1.1, 1.2 und 1.6 (Übersetzungen und Fehlertypen).
-4. 1.4 Reparaturen, danach Feature-Freeze und RC-Phase (0.2).
-5. Wenn #85 abgehakt und die RC-Phase ohne neuen Befund durchlaufen ist: `.0` mit Freigabeprüfung.
-6. P2 und Distribution nach der ersten stabilen Version.
+Stand 05.12.2026; P1 und P3 (bis auf 3.4) sind erledigt.
+
+1. Abnahmen aus #85 laufen parallel zu allem Folgenden, vor allem #151; sie sind der längste Pfad.
+2. 2026.12-beta2 mit den Fehlerkorrekturen #277 (#278) und #276.
+3. Unterstützungsumfang (0.3) im README festlegen, danach Feature-Freeze und RC-Phase (0.2).
+4. Wenn #85 abgehakt und die RC-Phase ohne neuen Befund durchlaufen ist: `.0` mit Freigabeprüfung.
+5. Danach die Restpunkte aus #264, geparkte Funktionen (#136, #137, #248/#250, #260), P2, 3.4 und Distribution.

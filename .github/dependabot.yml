@@ -23,11 +23,14 @@ updates:
       # Home Assistant pinnt PyYAML exakt. Beim HA-Stack-Update beide
       # Testdateien abgleichen und diese Ausnahme prüfen.
       - dependency-name: PyYAML
+      # Der HA-Test-Stack wird von Hand nachgezogen: Dependabot kann die
+      # Mindestversion in requirements-test.txt nicht von der Testversion
+      # in requirements-test-ha-*.txt unterscheiden und hob sonst beide an
+      # (#268). Neue HA-Testversion erst, wenn
+      # pytest-homeassistant-custom-component sie unterstützt.
+      - dependency-name: homeassistant
+      - dependency-name: pytest-homeassistant-custom-component
     groups:
-      home-assistant-test-stack:
-        patterns:
-          - homeassistant
-          - pytest-homeassistant-custom-component
       test-tooling:
         patterns:
           - "*"

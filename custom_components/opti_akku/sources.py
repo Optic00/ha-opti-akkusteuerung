@@ -119,6 +119,31 @@ def normalize_price_series(raw_today: Any, raw_tomorrow: Any, factor: float, now
     return {"today": days[today], "tomorrow": days.get(tomorrow, [])}
 
 
+def split_interval_list(raw: Any, now: datetime) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Map a flat dated interval list onto the today/tomorrow buckets.
+
+    The EPEX Spot integration (HACS, mampfes/ha_epex_spot) publishes one
+    ``data`` list with ``start_time``, ``end_time`` and ``price_per_kwh``,
+    often including yesterday or a partial later day. Only the current and
+    the next local day are used; both are then validated exactly like the
+    ``today``/``tomorrow`` buckets, so a gap still rejects the whole plan.
+    """
+    if not isinstance(raw, (list, tuple)) or not raw:
+        raise ValueError("Missing dated price intervals")
+    today = dt_util.start_of_local_day(dt_util.as_local(now))
+    tomorrow = today + timedelta(days=1)
+    buckets: dict[datetime, list[dict[str, Any]]] = {today: [], tomorrow: []}
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("Undated price slots cannot identify their local day")
+        start = _price_timestamp(item.get("start_time"))
+        bucket = buckets.get(dt_util.start_of_local_day(dt_util.as_local(start)))
+        if bucket is not None:
+            bucket.append({"start": item.get("start_time"), "end": item.get("end_time"),
+                           "price": item.get("price_per_kwh")})
+    return buckets[today], buckets[tomorrow]
+
+
 def build_inputs(
     measurements: dict[str, Any],
     options: dict[str, Any],
@@ -180,7 +205,10 @@ def build_inputs(
             continue
         if key == "price_series":
             try:
-                series = normalize_price_series(source.attributes.get("today"), source.attributes.get("tomorrow"), factor, now)
+                raw_today, raw_tomorrow = source.attributes.get("today"), source.attributes.get("tomorrow")
+                if raw_today is None and raw_tomorrow is None and "data" in source.attributes:
+                    raw_today, raw_tomorrow = split_interval_list(source.attributes["data"], now)
+                series = normalize_price_series(raw_today, raw_tomorrow, factor, now)
             except ValueError:
                 errors[key] = "invalid_price_series"
                 continue

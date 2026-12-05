@@ -204,3 +204,76 @@ def test_invalid_price_plan_preserves_independent_core_and_soc_guards(berlin_tim
     result = StrategyEngine().evaluate(states, attrs, now)
     assert errors == {"price_series": "invalid_price_series"}
     assert result.mode == mode
+
+
+def epex_data(*days, timezone=BERLIN, minutes=60, price=.3):
+    """Flat ``data`` list as published by the EPEX Spot integration (HACS)."""
+    return [{"start_time": item["start"], "end_time": item["end"], "price_per_kwh": item["price"]}
+            for day in days for item in dated_prices(day, timezone=timezone, minutes=minutes, price=price)]
+
+
+def normalize_epex(data, now):
+    source = SimpleNamespace(state="0.3", last_reported=now,
+                             attributes={"unit_of_measurement": "€/kWh", "data": data})
+    return build_inputs({}, OPTIONS, {"sensor.prices": source}, now)
+
+
+@pytest.mark.parametrize("minutes", [60, 15])
+def test_epex_spot_data_list_maps_to_today_and_tomorrow(berlin_time, minutes):
+    day = date(2026, 12, 5)
+    data = (epex_data(day - timedelta(days=1), minutes=minutes, price=.1)
+            + epex_data(day, minutes=minutes, price=.2)
+            + epex_data(day + timedelta(days=1), minutes=minutes, price=.4))
+    now = datetime(2026, 12, 5, 14, tzinfo=BERLIN).astimezone(UTC)
+    states, attrs, errors = normalize_epex(data, now)
+    slots = 24 * 60 // minutes
+    assert not errors and states[PRICE] == 30
+    assert attrs[PRICE] == {"today": [20] * slots, "tomorrow": [40] * slots}
+
+
+def test_epex_spot_data_without_tomorrow_and_partial_later_day(berlin_time):
+    day = date(2026, 12, 5)
+    later = epex_data(day + timedelta(days=2))[:6]
+    now = datetime(2026, 12, 5, 9, tzinfo=BERLIN).astimezone(UTC)
+    states, attrs, errors = normalize_epex(epex_data(day) + later, now)
+    assert not errors
+    assert attrs[PRICE] == {"today": [30] * 24, "tomorrow": []}
+
+
+def test_epex_spot_dst_day_keeps_23_hours(berlin_time):
+    day = date(2027, 3, 28)
+    now = datetime(2027, 3, 28, 12, tzinfo=BERLIN).astimezone(UTC)
+    states, attrs, errors = normalize_epex(epex_data(day), now)
+    assert not errors and len(attrs[PRICE]["today"]) == 23
+
+
+@pytest.mark.parametrize("problem", ["gap", "partial_tomorrow", "missing_today", "no_end", "bad_price", "not_list"])
+def test_epex_spot_invalid_data_rejects_the_plan(berlin_time, problem):
+    day = date(2026, 12, 5)
+    now = datetime(2026, 12, 5, 14, tzinfo=BERLIN).astimezone(UTC)
+    data = epex_data(day, day + timedelta(days=1))
+    if problem == "gap":
+        del data[5]
+    elif problem == "partial_tomorrow":
+        data = data[:-3]
+    elif problem == "missing_today":
+        data = data[24:]
+    elif problem == "no_end":
+        del data[3]["end_time"]
+    elif problem == "bad_price":
+        data[7]["price_per_kwh"] = "unknown"
+    else:
+        data = "nope"
+    states, attrs, errors = normalize_epex(data, now)
+    assert states[PRICE] == "unavailable" and PRICE not in attrs
+    assert errors == {"price_series": "invalid_price_series"}
+
+
+def test_today_bucket_wins_over_data_attribute(berlin_time):
+    day = date(2026, 12, 5)
+    now = datetime(2026, 12, 5, 14, tzinfo=BERLIN).astimezone(UTC)
+    source = SimpleNamespace(state="0.3", last_reported=now, attributes={
+        "unit_of_measurement": "EUR/kWh", "today": dated_prices(day, timezone=BERLIN, price=.5),
+        "data": epex_data(day, price=.1)})
+    _, attrs, errors = build_inputs({}, OPTIONS, {"sensor.prices": source}, now)
+    assert not errors and attrs[PRICE]["today"] == [50] * 24

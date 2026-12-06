@@ -52,7 +52,9 @@ def _prices(mini_peak: float = 54.6) -> tuple[list[float], list[float]]:
     return today, tomorrow
 
 
-def evaluate(now: dt.datetime, *, soc: float = 94, mode: str = "Akku Dynamisch", mini_peak: float = 54.6):
+def evaluate(
+    now: dt.datetime, *, soc: float = 94, mode: str = "Akku Dynamisch", mini_peak: float = 54.6
+):
     today, tomorrow = _prices(mini_peak)
     if now.date() == dt.date(2026, 12, 3):
         today, tomorrow = tomorrow, None
@@ -61,7 +63,8 @@ def evaluate(now: dt.datetime, *, soc: float = 94, mode: str = "Akku Dynamisch",
     resource = _MODULE.load_resources()
     keep = {"opti_peak_reserve_soc", "opti_strategie_vorschau"}
     resource["template_blocks"] = [
-        block for block in resource["template_blocks"]
+        block
+        for block in resource["template_blocks"]
         if any(sensor.get("unique_id") in keep for sensor in block.get("sensor", []))
     ]
     for block in resource["template_blocks"]:

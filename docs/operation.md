@@ -162,9 +162,10 @@ Spitze. Der Rangschutz (`peak_rank`) rechnet sein mögliches Nachladen nach
 derselben Fensterregel. Er stuft jeden Kandidaten-Slot aus dessen eigener
 Stunde ein und zählt einen Slot, der dort selbst Spitze ist, nicht als
 Vorladefenster. Laden unter der Einspeisevergütung bleibt dort möglich. Die
-Wirtschaftlichkeit prüft er am dauergewichteten Mittel der noch kommenden
-Spitzen, das Template zusätzlich lastgewichtet; der Rangschutz bleibt eine
-Näherung.
+Wirtschaftlichkeit prüft er wie das Template am mit Last und Restdauer bis zum
+Horizontende gewichteten Mittel der noch kommenden Spitzen. Die Sperre bei
+Preisniveau EXPENSIVE oder VERY_EXPENSIVE bildet er nicht nach; der Rangschutz
+bleibt eine Näherung.
 
 Nur zur Beobachtung (Schattenwert, steuert nichts) zeigt die Peak-Reserve das
 **Nachladetal**: das günstigste Nicht-Spitzen-Tief vor der nächsten Spitze, die

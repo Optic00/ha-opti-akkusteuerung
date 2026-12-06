@@ -25,6 +25,7 @@ Prices must cover the whole reserve horizon, also for the refill's peak average.
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, tzinfo
@@ -83,16 +84,17 @@ def _number(value: Any) -> float | None:
     return result if isfinite(result) else None
 
 
-def _percentile(prices: Sequence[float], price: float) -> float:
-    lower = sum(1 for item in prices if item < price)
-    equal = sum(1 for item in prices if item == price)
-    return (lower + 0.5 * equal) / len(prices)
+def _percentile(ordered: Sequence[float], price: float) -> float:
+    """Midrank of ``price`` in the ascending ``ordered`` prices."""
+    lower = bisect_left(ordered, price)
+    equal = bisect_right(ordered, price) - lower
+    return (lower + 0.5 * equal) / len(ordered)
 
 
-def _peak_percentile(prices: Sequence[float], price: float) -> float:
+def _peak_percentile(ordered: Sequence[float], price: float) -> float:
     """Midrank with the template's floor: the top price tier counts as EXPENSIVE."""
-    result = _percentile(prices, price)
-    if price >= max(prices) and max(prices) > min(prices):
+    result = _percentile(ordered, price)
+    if price >= ordered[-1] and ordered[-1] > ordered[0]:
         result = max(result, PEAK_PERCENTILE)
     return result
 
@@ -117,6 +119,7 @@ def _classify(periods: Sequence[Slot], window: Sequence[int], now: datetime, *,
     template's reference for the precharge spread average.
     """
     economic = model.economics_valid
+    ordered = sorted(prices)
     in_window = set(window)
     peaks: set[int] = set()
     stored: set[int] = set()
@@ -125,7 +128,7 @@ def _classify(periods: Sequence[Slot], window: Sequence[int], now: datetime, *,
     forward: float | None = None
     for index, (_start, stop, price) in enumerate(periods):
         if index in in_window:
-            percentile_peak = (_peak_percentile(prices, price) >= PEAK_PERCENTILE
+            percentile_peak = (_peak_percentile(ordered, price) >= PEAK_PERCENTILE
                                and (window_min is None or price >= window_min + surcharge))
             ahead = economic and forward is not None and price >= _economic_floor(forward, spread, model)
             if percentile_peak:
@@ -157,15 +160,18 @@ def _hour_start(at: datetime, timezone: tzinfo) -> datetime:
 def _grid_charge_possible(*, price: float, minimum: float | None, average: float | None,
                           spread: float, feed_in: float, soc: float | None,
                           reserve_soc: float | None, maxsoc: float, score: float | None,
-                          model: BatteryModel, charging: bool = False) -> str | None:
+                          model: BatteryModel, charging: bool = False,
+                          peak_slot: bool = False,
+                          future_average: float | None = None) -> str | None:
     """Ladebedingungen aus decisions.yaml; fehlende Zukunftswerte sind nur möglich.
 
     Einstieg: SoC < Ziel - 3, Fenster bis Tief + 0,5 ct. Bereits laufendes
     Netzladen: SoC < Ziel, Fenster bis Tief + 1,5 ct. Ein möglicher Zweig ist
     ohne verlässliche Zukunftswerte ausdrücklich kein Nachladebeleg.
     Peak-Vorladen zusätzlich nur wirtschaftlich (Akkumodell, Halteband 1 ct
-    bei laufendem Netzladen). Näherung: ungewichteter Mittelwert der
-    künftigen Peaks statt des lastgewichteten Template-Werts.
+    bei laufendem Netzladen) gegen ``future_average``, den dauergewichteten
+    Mittelpreis der noch nicht beendeten Peaks (das Template gewichtet
+    zusätzlich mit dem Lastprofil); ohne ihn gegen ``average``.
     """
     stopband = 0 if charging else 3
     band = HOLD_WINDOW_BAND_CT if charging else WINDOW_BAND_CT
@@ -175,55 +181,103 @@ def _grid_charge_possible(*, price: float, minimum: float | None, average: float
             and (soc is None or soc < maxsoc - stopband)):
         return "grid_below_feed_in"
     economic_band = ECONOMIC_HOLD_BAND_CT if charging else 0.0
-    if (average is not None and average - price >= spread
+    # The template never precharges in a slot that is a peak itself
+    # (``aktueller_slot_peak``); charging below feed-in is not affected.
+    if (not peak_slot and average is not None and average - price >= spread
             and model.economics_valid
-            and average + economic_band >= model.minimum_high_price(price)
+            and (average if future_average is None else future_average) + economic_band
+            >= model.minimum_high_price(price)
             and (soc is None or reserve_soc is None or soc < reserve_soc - stopband)):
         return "grid_precharge"
     return None
 
 
+def _peaks_from_own_slot(slots: Sequence[Slot], view: Sequence[int], index: int, *,
+                         prices: Sequence[float], surcharge: float, spread: float,
+                         model: BatteryModel) -> tuple[set[int], set[int]]:
+    """Peak slots as the template classifies them when evaluated in that slot.
+
+    The template ends the charging window at a forward peak and blocks
+    precharging in a slot that is a peak itself (``aktueller_slot_peak``). It
+    classifies from that slot's own full hour, so this does too instead of
+    reusing the classification from now.
+    """
+    start = slots[index][0]
+    low = min(slots[i][2] for i in view)
+    peaks, _stored, percentile = _classify(
+        slots, view, start, prices=prices, window_min=low,
+        surcharge=surcharge, model=model, spread=spread)
+    return peaks, percentile
+
+
 def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, timezone: tzinfo, *,
-            grid: bool, percentile: set[int] | None = None, spread: float, feed_in: float, maxsoc: float,
-            surcharge: float, charging: bool, model: BatteryModel) -> tuple[int, str] | None:
+            grid: bool, spread: float, feed_in: float, maxsoc: float,
+            surcharge: float, charging: bool, model: BatteryModel,
+            load_hours: Any = None, fallback_load_kw: float = 0.8) -> tuple[int, str] | None:
     """Erstes mögliches Netzladefenster, kein belastbarer Refill.
 
     Mirrors the grid branches of decisions.yaml as seen from that slot. Like
     the peak reserve template, it looks from the start of that slot's full
     hour: the peak average includes earlier peaks of the same hour. The
-    charging window uses only remaining slots before the next peak, with
-    the lowest price plus the entry or hold band. A charge
+    charging window uses only remaining non-peak slots before the next peak
+    that pays off against the low before it (issue #276), with the lowest
+    price plus the entry or hold band. A charge
     after the last peak protects nothing and does not count.
     """
     if not grid:
         return None
     limit = next((i for i in range(first, len(slots)) if slots[i][0] >= end), len(slots))
+    all_prices = [slot[2] for slot in slots]
     for index in range(first, limit):
         if not any(index <= i < limit for i in peaks):
             break
         price = slots[index][2]
         hour = _hour_start(slots[index][0], timezone)
         view = [i for i in range(limit) if slots[i][0] >= hour]
-        low = min(slots[i][2] for i in view)
-        future_peaks = {i for i in view if i in peaks and slots[i][2] >= low + surcharge}
+        # Window, peak-slot block and peak averages as the template sees them
+        # in that slot: classified from its own full hour, not from now (#276).
+        own_peaks, own_percentile = _peaks_from_own_slot(
+            slots, view, index, prices=all_prices, surcharge=surcharge, spread=spread, model=model)
+        future_peaks = {i for i in view if i in own_peaks}
         before_peak: list[float] = []
+        forward: float | None = None
         for i in view:
             # Expired slots still count for the peak average, not the price window.
             if slots[i][1] <= slots[index][0]:
                 continue
-            if i in future_peaks:
-                break
-            before_peak.append(slots[i][2])
+            if i in own_peaks:
+                # Issue #276, as the template: only a peak that pays off
+                # against the low reachable before it ends the window.
+                if (not model.economics_valid or forward is None
+                        or slots[i][2] >= _economic_floor(forward, spread, model)):
+                    break
+            else:
+                before_peak.append(slots[i][2])
+            forward = slots[i][2] if forward is None else min(forward, slots[i][2])
         # Spread average over percentile peaks, as the template; economic
         # peaks only when there is none (issue #231).
-        spread_peaks = [i for i in view if i in future_peaks and (percentile is None or i in percentile)]
+        spread_peaks = [i for i in view if i in future_peaks and i in own_percentile]
         ahead = [slots[i][2] for i in (spread_peaks or [i for i in view if i in future_peaks])]
+        # Economic check as the template (peak_preis_kuenftig_ct): mean of the
+        # not yet ended peak slots, weighted with the expected load and the
+        # remaining duration up to the horizon end.
+        weights = []
+        for i in view:
+            if i not in future_peaks:
+                continue
+            seconds = (min(slots[i][1], end) - max(slots[i][0], slots[index][0])).total_seconds()
+            if seconds > 0:
+                weights.append((slots[i][2], _load_kw(load_hours, slots[i][0], fallback_load_kw) * seconds))
+        total = sum(w for _p, w in weights)
+        future_average = round(sum(p * w for p, w in weights) / total, 2) if total > 0 else None
         kind = _grid_charge_possible(
             price=price, minimum=round(min(before_peak), 2) if before_peak else None,
             average=round(sum(ahead) / len(ahead), 2) if ahead else None,
             spread=spread, feed_in=feed_in, maxsoc=maxsoc,
             # Heutige Messwerte belegen weder SoC noch Reserve/Score dieses Slots.
             soc=None, reserve_soc=None, score=None, charging=charging, model=model,
+            peak_slot=index in own_peaks or future_average is None,
+            future_average=future_average,
         )
         if kind is not None:
             return index, kind
@@ -309,12 +363,12 @@ def peak_rank_check(
                                           surcharge=values["surcharge"], model=battery_model,
                                           spread=spread)
     refill = _refill(
-        periods, peaks, current + 1, end, timezone, grid=grid_charging, percentile=percentile,
+        periods, peaks, current + 1, end, timezone, grid=grid_charging,
         spread=value if (value := _number(spread_ct)) is not None else 10,
         feed_in=value if (value := _number(feed_in_ct)) is not None else 0,
         maxsoc=value if (value := _number(maxsoc)) is not None else 95,
         surcharge=values["surcharge"], charging=strategy_mode == "Akku Netzladen",
-        model=battery_model,
+        model=battery_model, load_hours=load_hours, fallback_load_kw=values["load"],
     )
     if refill:
         return {**out, "status": "uncertain", "verdict": "uncertain",

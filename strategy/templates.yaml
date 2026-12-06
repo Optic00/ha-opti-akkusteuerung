@@ -1038,7 +1038,7 @@ template_blocks:
          koennen - deshalb Namespace-Summe statt Zaehler * Konstante. #}
       {% set load_hours = state_attr('sensor.opti_peak_load_profile', 'hours') %}
       {% set load_methods = state_attr('sensor.opti_peak_load_profile', 'methods') %}
-      {% set f = namespace(ve=0.0, exp=0.0, ve_energy=0.0, exp_energy=0.0, extreme_energy=0.0, ve_extra=0.0, exp_extra=0.0, profile_hours=0.0, minpre=none, summe=0.0, anz=0, peak_gesehen=false, aktueller_peak=false, ve_summe=0.0, ve_anz=0, kuenftig_summe=0.0, kuenftig_energie=0.0, kuenftig_min=none, w_summe=0.0, w_anz=0, ref=none, vor_min=none, aktuell_vorwaerts=false, aktuell_gespeichert=false, gespeichert_energie=0.0, teurer_energie=0.0, teurer_summe=0.0, teurer_anz=0, pv_vor_peak=0.0, pv_luecke=false) %} {% if n >= 4 %}
+      {% set f = namespace(ve=0.0, exp=0.0, ve_energy=0.0, exp_energy=0.0, extreme_energy=0.0, ve_extra=0.0, exp_extra=0.0, profile_hours=0.0, minpre=none, summe=0.0, anz=0, peak_gesehen=false, aktueller_peak=false, ve_summe=0.0, ve_anz=0, kuenftig_summe=0.0, kuenftig_energie=0.0, kuenftig_min=none, w_summe=0.0, w_anz=0, ref=none, vor_min=none, aktuell_vorwaerts=false, aktuell_gespeichert=false, gespeichert_energie=0.0, teurer_energie=0.0, teurer_summe=0.0, teurer_anz=0, pv_vor_peak=0.0, pv_luecke=false, fenster_ende=false, tal_slots=[], tal_ende=false) %} {% if n >= 4 %}
         {% for eintrag in ns.future %}
           {% set t = eintrag[0] %}
           {% set p = eintrag[1] %}
@@ -1095,6 +1095,18 @@ template_blocks:
             {% elif ist_peak %}
               {% set f.exp_extra = f.exp_extra + extra %}{% set f.exp = f.exp + slot_h %}{% set f.exp_energy = f.exp_energy + slot_kw * slot_h %}{% if 'profile' in load_method %}{% set f.profile_hours = f.profile_hours + slot_h %}{% endif %}{% if pct >= 0.60 and ist_peak_preis %}{% set f.summe = f.summe + p %}{% set f.anz = f.anz + 1 %}{% else %}{% set f.w_summe = f.w_summe + p %}{% set f.w_anz = f.w_anz + 1 %}{% endif %}
             {% endif %}
+            {# Issue #276 Fall 2, nur Schattenwert: Nicht-Peak-Slots nach dem
+               laufenden Slot und vor der ersten kuenftigen Spitze, die teurer
+               ist als der laufende Slot (die Slots, fuer die die Leiter jetzt
+               haelt). Kommt dort ein Tal, in dem der Akku die Reserve wieder
+               laedt, muesste die Leiter jetzt nicht halten. #}
+            {% if t > now() %}
+              {% if (ist_peak or gespeichert) and (fw.aktuell is none or p > fw.aktuell) %}
+                {% set f.tal_ende = true %}
+              {% elif not ist_peak and not f.tal_ende %}
+                {% set f.tal_slots = f.tal_slots + [[p, remaining_h, (t | as_local).isoformat()]] %}
+              {% endif %}
+            {% endif %}
             {% if t + timedelta(hours=slot_h) > now() %}
               {% if ist_peak %}
                 {# Referenz fuers Peak-Vorladen: lastgewichteter Mittelpreis der
@@ -1105,12 +1117,21 @@ template_blocks:
                 {% set f.kuenftig_energie = f.kuenftig_energie + kuenftig_e %}
                 {% set f.kuenftig_min = p if f.kuenftig_min is none else ([f.kuenftig_min, p] | min) %}
                 {% set f.peak_gesehen = true %}
+                {# Issue #276: Ein Perzentil-Peak, fuer den Vorladen gegen das
+                   bisher erreichbare Tief nicht lohnt (nicht vorwaerts), beendet
+                   das Ladefenster nicht. Sonst schliesst eine knappe Mini-Spitze
+                   (54,6 gegen 52,2 ct) das Fenster und das tiefere Nachttief
+                   dahinter fehlt in min_preis_vor_peak_ct. Ohne gueltiges
+                   Akkumodell bleibt es beim ersten Peak. #}
+                {% if vorwaerts or not w_modell_ok or f.vor_min is none %}{% set f.fenster_ende = true %}{% endif %}
                 {# Laufender Slot selbst ist Peak: sperrt Peak-Vorladen, weil
                    min_preis_vor_peak_ct dann fehlt und das Fenster offen waere. #}
                 {% if t <= now() %}{% set f.aktueller_peak = true %}{% endif %}
                 {% if t <= now() and pct < 0.60 %}{% set f.aktuell_vorwaerts = true %}{% endif %}
-              {% elif not f.peak_gesehen %}
+              {% elif not f.fenster_ende %}
                 {% set f.minpre = p if f.minpre is none else ([f.minpre, p] | min) %}
+              {% endif %}
+              {% if not ist_peak and not f.peak_gesehen %}
                 {# Issue #155: erwarteter PV-Ueberschuss bis zum Peak-Beginn,
                    P10 je Halbstunde minus Stundenlast, nur positive Anteile,
                    jeweils nur die noch nicht vergangene Ueberlappung mit dem
@@ -1203,7 +1224,25 @@ template_blocks:
       {% set schutz_soc = [ve_soc, teurer_soc] | max if aktuell_wirtschaftlich else ve_soc %}
       {% set teurer_avg = (f.teurer_summe / f.teurer_anz) if f.teurer_anz > 0 else none %}
       {% set ve_avg = (f.ve_summe / f.ve_anz) if f.ve_anz > 0 else none %}
-      {% set schutz_avg = teurer_avg if aktuell_wirtschaftlich and teurer_avg is not none else ve_avg %} {# Spread-Referenz fuers Peak-Vorladen (peak_preis_avg_ct) bleibt das
+      {% set schutz_avg = teurer_avg if aktuell_wirtschaftlich and teurer_avg is not none else ve_avg %} {# Issue #276 Fall 2 (Schattenwert, steuert nichts): Nachladetal vor
+         der naechsten teureren Spitze. Es reicht, wenn die Slots bis 2 ct
+         ueber seinem Tief bei der eingestellten maximalen Ladeleistung die
+         Peak-Reserve (Kern, ohne gespeicherte Slots) wieder fuellen. Ohne Ladeleistung (0) oder ohne
+         Akkumodell bleibt es unbekannt. Entladen lohnt, wenn der laufende
+         Preis die Akkumodell-Formel gegen das Tal schlaegt. #}
+      {% set tal = namespace(min=none, beginn=none, h=0.0) %}
+      {% for s in f.tal_slots %}
+        {% if tal.min is none or s[0] < tal.min %}{% set tal.min = s[0] %}{% set tal.beginn = s[2] %}{% endif %}
+      {% endfor %}
+      {% for s in f.tal_slots %}
+        {% if tal.min is not none and s[0] <= tal.min + 2 %}{% set tal.h = tal.h + s[1] %}{% endif %}
+      {% endfor %}
+      {% set tal_bedarf_kwh = [0, (ges_kern_soc - min_soc) / 100 * cap_kwh] | max %}
+      {% set tal_eta = eta_lade_roh if eta_lade_roh is not none and 0 < eta_lade_roh <= 1 else none %}
+      {% set tal_kwh = tal.h * pv_max_lade_kw * tal_eta if tal.min is not none and pv_max_lade_kw > 0 and tal_eta is not none else none %}
+      {% set tal_reicht = (tal_kwh >= tal_bedarf_kwh) if tal_kwh is not none else none %}
+      {% set tal_entladen = w_modell_ok and tal.min is not none and fw.aktuell is not none
+           and tal_reicht is sameas true and fw.aktuell >= tal.min * w_faktor + w_sockel %} {# Spread-Referenz fuers Peak-Vorladen (peak_preis_avg_ct) bleibt das
          Mittel der Perzentil-Peaks: wirtschaftliche Peaks liegen oft nur wenige
          ct ueber dem Tief und wuerden den Netzlade-Spread sonst verwaessern
          (Replay 08.12.2025: kein Vorladen mehr bei 20 ct). Nur ohne
@@ -1231,6 +1270,13 @@ template_blocks:
           'peak_preis_kuenftig_ct': ((f.kuenftig_summe / f.kuenftig_energie) | round(2)) if f.kuenftig_energie > 0 else none,
           'peak_preis_min_kuenftig_ct': (f.kuenftig_min | round(2)) if f.kuenftig_min is not none else none,
           'fenster_min_ct': (fenster_min | round(2)) if fenster_min is not none else none,
+          'nachlade_tal_preis_ct': (tal.min | round(2)) if tal.min is not none else none,
+          'nachlade_tal_beginn': tal.beginn,
+          'nachlade_tal_stunden': tal.h | round(2),
+          'nachlade_tal_kwh': (tal_kwh | round(2)) if tal_kwh is not none else none,
+          'nachlade_tal_bedarf_kwh': tal_bedarf_kwh | round(2),
+          'nachlade_tal_reicht': tal_reicht,
+          'tal_entladen_schatten': tal_entladen,
           'horizont_ende': horizont_ende.isoformat(),
           'vorlade_ziel_soc': vorlade_ziel_soc | round(1),
           'pv_vor_peak_kwh': pv_vor_peak_kwh | round(2),
@@ -1256,6 +1302,13 @@ template_blocks:
       profile_hours: '{{ peak.profile_hours }}'
       assumed_load_w: '{{ peak.assumed_load_w }}'
       min_preis_vor_peak_ct: '{{ peak.min_preis_vor_peak_ct }}'
+      nachlade_tal_preis_ct: '{{ peak.nachlade_tal_preis_ct }}'
+      nachlade_tal_beginn: '{{ peak.nachlade_tal_beginn }}'
+      nachlade_tal_stunden: '{{ peak.nachlade_tal_stunden }}'
+      nachlade_tal_kwh: '{{ peak.nachlade_tal_kwh }}'
+      nachlade_tal_bedarf_kwh: '{{ peak.nachlade_tal_bedarf_kwh }}'
+      nachlade_tal_reicht: '{{ peak.nachlade_tal_reicht }}'
+      tal_entladen_schatten: '{{ peak.tal_entladen_schatten }}'
       aktueller_slot_peak: '{{ peak.aktueller_slot_peak }}'
       aktueller_slot_wirtschaftlich: '{{ peak.aktueller_slot_wirtschaftlich }}'
       aktueller_slot_preis_ct: '{{ peak.aktueller_slot_preis_ct }}'

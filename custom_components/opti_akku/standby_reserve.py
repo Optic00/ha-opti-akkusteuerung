@@ -65,6 +65,8 @@ def next_grid_charge(
     feed_in_ct: Any,
     maxsoc: Any,
     battery_model: BatteryModel,
+    load_hours: Any = None,
+    fallback_load_kw: Any = None,
 ) -> dict[str, Any]:
     """First possible grid charge window before ``sunrise``; never raises.
 
@@ -106,10 +108,11 @@ def next_grid_charge(
         periods, window, now, prices=[slot[2] for slot in periods], window_min=window_min,
         surcharge=surcharge, model=battery_model, spread=spread)
     refill = _refill(
-        periods, peaks, current, end, timezone, grid=True, percentile=percentile, spread=spread,
+        periods, peaks, current, end, timezone, grid=True, spread=spread,
         feed_in=feed_in,
         maxsoc=value if (value := _number(maxsoc)) is not None else 95,
-        surcharge=surcharge, charging=False, model=battery_model,
+        surcharge=surcharge, charging=False, model=battery_model, load_hours=load_hours,
+        fallback_load_kw=value if (value := _number(fallback_load_kw)) is not None and value > 0 else 0.8,
     )
     if refill is None or periods[refill[0]][0] >= rising:
         return {"status": "none", "sunrise": rising.isoformat()}

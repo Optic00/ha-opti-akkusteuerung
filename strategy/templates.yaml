@@ -1038,7 +1038,7 @@ template_blocks:
          koennen - deshalb Namespace-Summe statt Zaehler * Konstante. #}
       {% set load_hours = state_attr('sensor.opti_peak_load_profile', 'hours') %}
       {% set load_methods = state_attr('sensor.opti_peak_load_profile', 'methods') %}
-      {% set f = namespace(ve=0.0, exp=0.0, ve_energy=0.0, exp_energy=0.0, extreme_energy=0.0, ve_extra=0.0, exp_extra=0.0, profile_hours=0.0, minpre=none, summe=0.0, anz=0, peak_gesehen=false, aktueller_peak=false, ve_summe=0.0, ve_anz=0, kuenftig_summe=0.0, kuenftig_energie=0.0, kuenftig_min=none, w_summe=0.0, w_anz=0, ref=none, vor_min=none, aktuell_vorwaerts=false, aktuell_gespeichert=false, gespeichert_energie=0.0, teurer_energie=0.0, teurer_summe=0.0, teurer_anz=0, pv_vor_peak=0.0, pv_luecke=false) %} {% if n >= 4 %}
+      {% set f = namespace(ve=0.0, exp=0.0, ve_energy=0.0, exp_energy=0.0, extreme_energy=0.0, ve_extra=0.0, exp_extra=0.0, profile_hours=0.0, minpre=none, summe=0.0, anz=0, peak_gesehen=false, aktueller_peak=false, ve_summe=0.0, ve_anz=0, kuenftig_summe=0.0, kuenftig_energie=0.0, kuenftig_min=none, w_summe=0.0, w_anz=0, ref=none, vor_min=none, aktuell_vorwaerts=false, aktuell_gespeichert=false, gespeichert_energie=0.0, teurer_energie=0.0, teurer_summe=0.0, teurer_anz=0, pv_vor_peak=0.0, pv_luecke=false, fenster_ende=false) %} {% if n >= 4 %}
         {% for eintrag in ns.future %}
           {% set t = eintrag[0] %}
           {% set p = eintrag[1] %}
@@ -1105,12 +1105,21 @@ template_blocks:
                 {% set f.kuenftig_energie = f.kuenftig_energie + kuenftig_e %}
                 {% set f.kuenftig_min = p if f.kuenftig_min is none else ([f.kuenftig_min, p] | min) %}
                 {% set f.peak_gesehen = true %}
+                {# Issue #276: Ein Perzentil-Peak, fuer den Vorladen gegen das
+                   bisher erreichbare Tief nicht lohnt (nicht vorwaerts), beendet
+                   das Ladefenster nicht. Sonst schliesst eine knappe Mini-Spitze
+                   (54,6 gegen 52,2 ct) das Fenster und das tiefere Nachttief
+                   dahinter fehlt in min_preis_vor_peak_ct. Ohne gueltiges
+                   Akkumodell bleibt es beim ersten Peak. #}
+                {% if vorwaerts or not w_modell_ok or f.vor_min is none %}{% set f.fenster_ende = true %}{% endif %}
                 {# Laufender Slot selbst ist Peak: sperrt Peak-Vorladen, weil
                    min_preis_vor_peak_ct dann fehlt und das Fenster offen waere. #}
                 {% if t <= now() %}{% set f.aktueller_peak = true %}{% endif %}
                 {% if t <= now() and pct < 0.60 %}{% set f.aktuell_vorwaerts = true %}{% endif %}
-              {% elif not f.peak_gesehen %}
+              {% elif not f.fenster_ende %}
                 {% set f.minpre = p if f.minpre is none else ([f.minpre, p] | min) %}
+              {% endif %}
+              {% if not ist_peak and not f.peak_gesehen %}
                 {# Issue #155: erwarteter PV-Ueberschuss bis zum Peak-Beginn,
                    P10 je Halbstunde minus Stundenlast, nur positive Anteile,
                    jeweils nur die noch nicht vergangene Ueberlappung mit dem

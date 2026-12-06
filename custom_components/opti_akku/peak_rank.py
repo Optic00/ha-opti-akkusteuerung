@@ -212,7 +212,8 @@ def _peaks_from_own_slot(slots: Sequence[Slot], view: Sequence[int], index: int,
 
 def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, timezone: tzinfo, *,
             grid: bool, spread: float, feed_in: float, maxsoc: float,
-            surcharge: float, charging: bool, model: BatteryModel) -> tuple[int, str] | None:
+            surcharge: float, charging: bool, model: BatteryModel,
+            load_hours: Any = None, fallback_load_kw: float = 0.8) -> tuple[int, str] | None:
     """Erstes mögliches Netzladefenster, kein belastbarer Refill.
 
     Mirrors the grid branches of decisions.yaml as seen from that slot. Like
@@ -257,11 +258,16 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
         # peaks only when there is none (issue #231).
         spread_peaks = [i for i in view if i in future_peaks and i in own_percentile]
         ahead = [slots[i][2] for i in (spread_peaks or [i for i in view if i in future_peaks])]
-        # Economic check as the template: duration-weighted mean of the not
-        # yet ended peak slots (constant load; the template weights by the
-        # load profile too).
-        weights = [(slots[i][2], (slots[i][1] - max(slots[i][0], slots[index][0])).total_seconds())
-                   for i in view if i in future_peaks and slots[i][1] > slots[index][0]]
+        # Economic check as the template (peak_preis_kuenftig_ct): mean of the
+        # not yet ended peak slots, weighted with the expected load and the
+        # remaining duration up to the horizon end.
+        weights = []
+        for i in view:
+            if i not in future_peaks:
+                continue
+            seconds = (min(slots[i][1], end) - max(slots[i][0], slots[index][0])).total_seconds()
+            if seconds > 0:
+                weights.append((slots[i][2], _load_kw(load_hours, slots[i][0], fallback_load_kw) * seconds))
         total = sum(w for _p, w in weights)
         future_average = round(sum(p * w for p, w in weights) / total, 2) if total > 0 else None
         kind = _grid_charge_possible(
@@ -270,7 +276,8 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
             spread=spread, feed_in=feed_in, maxsoc=maxsoc,
             # Heutige Messwerte belegen weder SoC noch Reserve/Score dieses Slots.
             soc=None, reserve_soc=None, score=None, charging=charging, model=model,
-            peak_slot=index in own_peaks, future_average=future_average,
+            peak_slot=index in own_peaks or future_average is None,
+            future_average=future_average,
         )
         if kind is not None:
             return index, kind
@@ -361,7 +368,7 @@ def peak_rank_check(
         feed_in=value if (value := _number(feed_in_ct)) is not None else 0,
         maxsoc=value if (value := _number(maxsoc)) is not None else 95,
         surcharge=values["surcharge"], charging=strategy_mode == "Akku Netzladen",
-        model=battery_model,
+        model=battery_model, load_hours=load_hours, fallback_load_kw=values["load"],
     )
     if refill:
         return {**out, "status": "uncertain", "verdict": "uncertain",

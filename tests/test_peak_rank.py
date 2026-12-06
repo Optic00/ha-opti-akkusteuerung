@@ -199,6 +199,75 @@ def test_refill_in_the_last_peak_slot_does_not_count():
     assert result["verdict"] == "hold"
 
 
+def test_window_starts_at_the_local_full_hour():
+    kolkata = ZoneInfo("Asia/Kolkata")
+    now = datetime(2026, 10, 18, 17, 45, tzinfo=kolkata).astimezone(UTC)
+    today = day_prices(44.0, ((17, 0), (17, 30), 30.0), ((17, 45), (18, 0), 44.0),
+                       ((18, 0), (18, 15), 46.0))
+    result = check(now=now, timezone=kolkata, price_series={"today": today, "tomorrow": []},
+                   horizon_end=datetime(2026, 10, 18, 19, 0, tzinfo=kolkata).isoformat(),
+                   load_hours={}, soc=6.3, grid_charging=False)
+    # Window low 30 ct from 17:00 keeps the 46 ct slot a peak, which outranks now.
+    assert result["peak_slots"] > 1
+    assert result["verdict"] == "hold"
+
+
+@pytest.mark.parametrize("score", [1, 4, None])
+def test_price_below_feed_in_needs_future_soc_and_score(score):
+    # Auch ein heutiger Score >= 3 belegt den Score im künftigen Slot nicht.
+    result = check(price_series=series(night=5.0), spread_ct=100, score=score)
+    assert result["status"] == result["verdict"] == "uncertain"
+    assert result["possible_refill_kind"] == "grid_below_feed_in"
+
+
+def test_small_morning_reserve_does_not_invent_a_refill():
+    # 0,2 kWh / 0,9 / 12,8 kWh + MinSOC = 6,7 % Reserve. Die echte
+    # Strategie startet erst unter 3,7 %, also nicht bei SoC >= MinSOC.
+    prices = {"today": day_prices(30, ((17, 0), (17, 15), 44)),
+              "tomorrow": day_prices(30, ((7, 30), (7, 45), 53))}
+    args = dict(price_series=prices, soc=6.3, load_hours={})
+    assert check(**args, grid_charging=False)["verdict"] == "hold"
+    result = check(**args)
+    assert result["status"] == result["verdict"] == "uncertain"
+    assert result["detail"] == "future_charge_conditions"
+    assert "SoC" in result["reason"]
+    assert "covers_all" not in result
+
+
+@pytest.mark.parametrize("tomorrow", [None, [], series()["tomorrow"][:32]])
+def test_missing_or_partial_tomorrow_is_incomplete(tomorrow):
+    prices = series()
+    if tomorrow is None:
+        del prices["tomorrow"]
+    else:
+        prices["tomorrow"] = tomorrow
+    result = check(price_series=prices)
+    assert result["status"] == "incomplete"
+    assert result["verdict"] == "uncertain"
+    assert result["detail"] == "price_coverage"
+    assert result["price_coverage_end"] == local(19, 0).isoformat()
+    assert result["horizon_end"] == local(19, 11, 1).isoformat()
+    assert "covers_all" not in result and "rank_discharges" not in result
+
+
+def test_coverage_exactly_to_boundary_is_sufficient():
+    prices = {"today": series()["today"]}
+    args = dict(price_series=prices, grid_charging=False)
+    complete = check(**args, horizon_end=local(19, 0).isoformat())
+    assert complete["status"] == "ready"
+    assert complete["refill_at"] == local(19, 0).isoformat()
+    incomplete = check(**args, horizon_end=local(19, 0, 1).isoformat())
+    assert incomplete["status"] == "incomplete"
+
+
+def test_early_possible_refill_does_not_hide_missing_horizon_prices():
+    # Auch der Peak-Durchschnitt eines frühen Ladefensters braucht den Horizont.
+    prices = {"today": series(night=5)["today"]}
+    result = check(price_series=prices)
+    assert result["status"] == "incomplete"
+    assert "refill_at" not in result
+
+
 @pytest.fixture(scope="module")
 def strategy():
     return StrategyEngine()

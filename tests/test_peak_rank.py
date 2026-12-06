@@ -759,3 +759,4 @@ def test_template_precharges_in_the_own_slot_case():
     attrs = result.attributes["sensor.opti_peak_reserve_soc"]
     assert attrs["aktueller_slot_peak"] is False
     assert attrs["min_preis_vor_peak_ct"] == 30.0
+    assert result.decision_id == "peak_precharge"

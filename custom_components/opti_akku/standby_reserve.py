@@ -106,7 +106,7 @@ def next_grid_charge(
         periods, window, now, prices=[slot[2] for slot in periods], window_min=window_min,
         surcharge=surcharge, model=battery_model, spread=spread)
     refill = _refill(
-        periods, peaks, current, end, timezone, grid=True, percentile=percentile, spread=spread,
+        periods, peaks, current, end, timezone, grid=True, spread=spread,
         feed_in=feed_in,
         maxsoc=value if (value := _number(maxsoc)) is not None else 95,
         surcharge=surcharge, charging=False, model=battery_model,

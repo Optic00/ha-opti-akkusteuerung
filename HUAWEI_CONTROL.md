@@ -33,6 +33,10 @@ auf und benötigt keine zusätzlichen Legacy-Helfer oder Blueprints.
 5. Optional Netzladen im Eigenverbrauch für zusätzliche AC-Erzeuger erlauben.
    Diese anlagenabhängige Option ist standardmäßig aus; sie ist kein genereller
    Auftrag zum Netzladen. Hersteller- und Anlagenverhalten im Pilot prüfen.
+   Entscheidungen, die nur aus PV-Überschuss laden (Peak-Leiter L1/L2,
+   Balancing im teuren Slot und im Haltefenster, Halte-Entscheidungen,
+   EV-Vorrang), lassen den Netzladen-Schalter trotzdem aus, weil Huawei
+   Überschuss weiterer AC-Erzeuger nicht von Netzstrom unterscheiden kann.
 6. Grenzen, Tarif, Prognose und optionale Funktionen konfigurieren. Andere
    schreibende Strategien erst vor dem Pilot deaktivieren. Alleinigen Writer
    bestätigen und danach den gesonderten Schreibschalter einschalten.

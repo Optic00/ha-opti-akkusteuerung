@@ -23,6 +23,16 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **Huawei lädt in „nur PV“-Entscheidungen nicht mehr aus dem Netz (#283).** Mit
+  der Option „Netzladen im Eigenverbrauch für zusätzliche AC-Erzeuger zulassen“
+  schaltete die Huawei-Steuerung den Netzladen-Schalter auch dann ein, wenn die
+  Strategie nur aus PV-Überschuss laden wollte, etwa in der Peak-Leiter L1/L2, im
+  Balancing-Haltefenster, beim Balancing im teuren Slot, in Halte-Entscheidungen
+  und beim EV-Vorrang. Diese Entscheidungen lassen den Schalter jetzt aus. Ohne
+  die Option (Standard) und für SMA ändert sich nichts.
+- **„Akku schnell Entladen“ wird bei höherer Zellspannungsstufe nicht mehr
+  verworfen.** Wie Pause und „nur Entladen“ lädt der Modus nicht, eine strengere
+  Drosselstufe während des Schreibens bricht ihn deshalb nicht mehr ab (Rest aus #282).
 - **Fälliges Balancing hält nicht mehr gegen die Preisspitze (#277).** Ist der
   Balancing-Watchdog auf PV-Vollladung, gibt die Peak-Leiter (L1/L2) PV-Laden
   jetzt bis zum Abschluss-SoC frei statt nur bis `maxsoc`. Bisher deckelte sie den

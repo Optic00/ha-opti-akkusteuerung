@@ -546,7 +546,7 @@ async def test_stage_seen_during_a_valid_write_is_kept(coordinator, hass):
     assert writes[-1][1]["charge_power_w"] == 256
 
 
-@pytest.mark.parametrize("mode", ["Akku Pause", "Akku nur Entladen"])
+@pytest.mark.parametrize("mode", ["Akku Pause", "Akku nur Entladen", "Akku schnell Entladen"])
 async def test_stricter_stage_does_not_supersede_pause_or_discharge(coordinator, hass, mode):
     enable_writes(coordinator, hass)
     with_source(coordinator)

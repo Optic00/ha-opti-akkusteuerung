@@ -8,6 +8,22 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ## [Unreleased]
 
+### Behoben
+
+- **Mini-Spitze beendet das Peak-Ladefenster nicht mehr (#276).** Eine Spitze
+  schließt das Vorladefenster nur noch, wenn sich Vorladen für sie gegen das bis
+  dahin erreichbare Tief lohnt. Am 02.12. lud Opti um 20:45 zu 52,2 ct, weil eine
+  knappe 21-Uhr-Spitze (54,6 ct) das Fenster beendete; das Nachttief um 03:00
+  (44,2 ct) blieb unsichtbar. Gilt auch für Laden bei negativen Preisen. Der
+  Rangschutz rechnet sein mögliches Nachladen nach derselben Regel.
+
+### Hinzugefügt
+
+- **Schattenwert Nachladetal (#276).** Neue Attribute an der Peak-Reserve
+  (`nachlade_tal_*`, `tal_entladen_schatten`) zeigen, ob vor der nächsten
+  teureren Spitze ein Tal kommt, in dem der Akku wieder voll würde, und ob
+  Entladen statt Halten gespart hätte. Sie steuern nichts.
+
 ## [2026.12-beta2] - 2026-12-06
 
 ### Hinzugefügt

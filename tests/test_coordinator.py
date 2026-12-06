@@ -4386,7 +4386,7 @@ async def test_pv_forecast_hours_feed_the_strategy_from_the_demand_solcast_sourc
 
 
 async def test_pv_forecast_hours_error_credits_no_pv(coordinator):
-    with patch("custom_components.opti_akku.coordinator.pv_forecast_hours",
+    with patch("custom_components.opti_akku.coordinator.pv_forecast_selection",
                side_effect=RuntimeError("boom")):
         data = await coordinator._async_update_data()
     assert data["states"]["sensor.opti_pv_forecast_hours"] == "error"
@@ -7262,8 +7262,7 @@ async def test_ambitious_hourly_forecast_going_stale_supersedes_its_command(coor
     assert observed == [("mode", mode), True, not stale]
 
 
-def _halfhour_rows(first, count, start=None):
-    start = start or dt_util.utcnow().replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+def _halfhour_rows(first, count, start):
     return [{"period_start": (start + timedelta(minutes=30 * i)).isoformat(), "pv_estimate10": 1.0,
              "pv_estimate": 1.0} for i in range(first, first + count)]
 
@@ -7276,10 +7275,11 @@ async def test_switch_to_another_pv_source_during_write_supersedes_it(coordinato
     # the pair index tells the two apart.
     demand = ({"pv_today": "sensor.solcast_main", "pv_tomorrow": "sensor.solcast_demand"} if shared_today
               else {"pv_today": "sensor.solcast_demand"})
+    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
     hass.states.async_set("sensor.solcast_main", "3",
-                          {"detailedForecast": _halfhour_rows(0, 6), "unit_of_measurement": "kWh"})
+                          {"detailedForecast": _halfhour_rows(0, 6, start), "unit_of_measurement": "kWh"})
     hass.states.async_set("sensor.solcast_demand", "12",
-                          {"detailedForecast": _halfhour_rows(6 if shared_today else 0, 90)})
+                          {"detailedForecast": _halfhour_rows(6 if shared_today else 0, 90, start)})
     hass.config_entries.async_update_entry(entry, options={
         **entry.options, "demand_forecast": {"enabled": True, "sources": demand}})
     coordinator.settings["input_boolean.akku_opti_automatik"] = True
@@ -7354,6 +7354,6 @@ async def test_pv_guard_fails_closed(coordinator, entry):
     ambitious = SimpleNamespace(decision_id=ambitious_precharge.DECISION, attributes={})
     # The option went away or no source pair was recorded: not current.
     assert not coordinator._pv_inputs_still_ready(ambitious, dict(entry.options), {}, now, None, 0)
-    with patch("custom_components.opti_akku.coordinator.pv_forecast_hours", side_effect=RuntimeError):
+    with patch("custom_components.opti_akku.coordinator.pv_forecast_pair", side_effect=RuntimeError):
         other = SimpleNamespace(decision_id="other", attributes={})
         assert not coordinator._pv_inputs_still_ready(other, dict(entry.options), {}, now, 0, None)

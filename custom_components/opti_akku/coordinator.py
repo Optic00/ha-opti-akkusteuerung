@@ -80,7 +80,7 @@ from .refill_comparison import RefillReserveComparison, refill_reserve_check
 from .evcc_comparison import FETCH_INTERVAL as EVCC_FETCH_INTERVAL, EvccComparison, derive_plan, evcc_check, fetch_evopt, suggestion_status
 from .demand_comparison import build_strategy_comparison, remaining_day_profile
 from .peak_load import peak_load_profile
-from .precharge_pv import ENTITY as PV_FORECAST_HOURS, pv_forecast_hours, pv_forecast_pair
+from .precharge_pv import ENTITY as PV_FORECAST_HOURS, pv_forecast_pair, pv_forecast_selection
 from .ev_preparation import EVPreparation, apply_preparation, command_signals
 from .observation import SourceObservation
 from .recovery import RecoveryState
@@ -1399,13 +1399,13 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Without a usable forecast the strategy credits no PV, as before.
         try:
             sources = captured_options.get("sources", {})
-            pv_state, pv_attributes = pv_forecast_hours(
+            # One evaluation for values and pair: the write guard re-checks
+            # exactly the pair the strategy used (#264 review).
+            pv_state, pv_attributes, pv_pair = pv_forecast_selection(
                 self._ha_states,
                 ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
                  (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))),
                 now, max_age=captured_options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
-            # The write guard re-checks exactly this pair (#264 review).
-            pv_pair = self._pv_pair(captured_options, demand_sources, now) if pv_state == "ready" else None
         except Exception as err:  # A missing PV credit is the old, safe behaviour.
             _LOGGER.debug("PV forecast hours unavailable: %s", type(err).__name__)
             pv_state, pv_attributes, pv_pair = "error", {"status": "error", "halfhours": {}}, None

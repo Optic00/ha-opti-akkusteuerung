@@ -99,9 +99,21 @@ def pv_forecast_hours(
     peak. ``halfhours`` maps the UTC half-hour start in epoch seconds, as
     text, to the mean P10 power of that half hour in kW.
     """
-    best, source, _index = _best_pair(states, source_pairs, now, max_age)
+    status, attributes, _index = pv_forecast_selection(states, source_pairs, now, max_age=max_age)
+    return status, attributes
+
+
+def pv_forecast_selection(
+    states: Any,
+    source_pairs: Iterable[tuple[str | None, str | None]],
+    now: datetime,
+    *,
+    max_age: float,
+) -> tuple[str, dict[str, Any], int | None]:
+    """:func:`pv_forecast_hours` plus the index of its pair, from one evaluation."""
+    best, source, index = _best_pair(states, source_pairs, now, max_age)
     status = "ready" if best else "no_forecast"
-    return status, {"status": status, "quantile": QUANTILE, "source": source, "halfhours": best}
+    return status, {"status": status, "quantile": QUANTILE, "source": source, "halfhours": best}, index
 
 
 def pv_forecast_pair(

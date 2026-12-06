@@ -7187,9 +7187,18 @@ async def test_demand_pv_forecast_going_stale_during_write_cancels_it(coordinato
         **entry.options,
         "demand_forecast": {"enabled": True, "sources": {"pv_today": "sensor.solcast_demand"}},
         "forecast_polled_source": "sensor.solcast_polled"})
-    mode = await _confirm_first_command(
-        coordinator, hass, entry, {"cell_spread": "sensor.cs"}, {"sensor.cs": ("0.010", "V")}
-    )
+    # A charging command; a pause never rests on the forecast.
+    from custom_components.opti_akku.engine import Evaluation
+
+    coordinator.settings["input_boolean.akku_opti_automatik"] = True
+    charging = Evaluation({"sensor.opti_soc": "60", "sensor.opti_house_consumption_w": "800",
+                           "sensor.opti_battery_capacity_kwh": "12.8", "sensor.opti_battery_power_w": "0",
+                           "sensor.opti_battery_temp": "22", "sensor.opti_charge_power_w": "2000"},
+                          {}, "Akku nur Laden", "PV laden", {}, decision_id="pv_charge")
+    with patch.object(coordinator.engine, "evaluate", return_value=charging):
+        mode = await _confirm_first_command(
+            coordinator, hass, entry, {"cell_spread": "sensor.cs"}, {"sensor.cs": ("0.010", "V")}
+        )
     revision = coordinator._revision
 
     async def change():
@@ -7197,9 +7206,81 @@ async def test_demand_pv_forecast_going_stale_during_write_cancels_it(coordinato
                  else (dt_util.utcnow() - timedelta(hours=13)).isoformat())
         hass.states.async_set("sensor.solcast_polled", value)
 
-    observed, data = await _observe_renewal(coordinator, change)
+    with patch.object(coordinator.engine, "evaluate", return_value=charging):
+        observed, _data = await _observe_renewal(coordinator, change)
     await _release_renewal_test(coordinator)
-    assert data["states"]["sensor.opti_pv_forecast_hours"] == "ready"
+    assert mode == "Akku nur Laden"
     assert observed == [("mode", mode), True, False]
     if polled_after == "unavailable":
         assert coordinator._revision > revision
+
+
+async def test_ambitious_hourly_forecast_going_stale_supersedes_its_command(coordinator, hass, entry):
+    # The ambitious precharge may plan on Solcast's detailedHourly alone; the
+    # write guard re-checks that time series, not only the half-hour P10 path.
+    from types import SimpleNamespace
+
+    from custom_components.opti_akku import ambitious_precharge
+
+    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+    hourly = [{"period_start": (start + timedelta(hours=i)).isoformat(), "pv_estimate10": 0.5,
+               "pv_estimate": 1.0} for i in range(48)]
+    hass.states.async_set("sensor.solcast_today", "8", {"detailedHourly": hourly})
+    hass.states.async_set("sensor.solcast_polled", (dt_util.utcnow() - timedelta(hours=1)).isoformat())
+    options = {**entry.options, "sources": {"forecast_today": "sensor.solcast_today"},
+               "forecast_polled_source": "sensor.solcast_polled",
+               "ambitious_precharge": {"enabled": True, "risk_accepted": True, "quantile": "p10",
+                                       "min_gain_ct": 2.0}}
+    hass.config_entries.async_update_entry(entry, options=options)
+    result = SimpleNamespace(decision_id=ambitious_precharge.DECISION, attributes={})
+    now = dt_util.utcnow()
+    assert coordinator._pv_inputs_still_ready(result, options, {}, now, "no_forecast")
+    hass.states.async_set("sensor.solcast_polled", (dt_util.utcnow() - timedelta(hours=13)).isoformat())
+    assert not coordinator._pv_inputs_still_ready(result, options, {}, now, "no_forecast")
+    # Another decision does not depend on the ambitious time series.
+    other = SimpleNamespace(decision_id="other", attributes={})
+    assert coordinator._pv_inputs_still_ready(other, options, {}, now, "no_forecast")
+
+
+async def test_pause_is_not_superseded_by_a_stale_pv_forecast(coordinator, hass, entry):
+    # A pause never rests on the PV forecast (#264 review R2).
+    hass.states.async_set("sensor.solcast_demand", "12", {"detailedForecast": _solcast_detail_today()})
+    hass.states.async_set("sensor.solcast_polled", (dt_util.utcnow() - timedelta(hours=1)).isoformat())
+    hass.config_entries.async_update_entry(entry, options={
+        **entry.options,
+        "demand_forecast": {"enabled": True, "sources": {"pv_today": "sensor.solcast_demand"}},
+        "forecast_polled_source": "sensor.solcast_polled"})
+    mode = await _confirm_first_command(
+        coordinator, hass, entry, {"cell_spread": "sensor.cs"}, {"sensor.cs": ("0.010", "V")}
+    )
+    assert mode == "Akku Pause"
+
+    async def change():
+        hass.states.async_set("sensor.solcast_polled", (dt_util.utcnow() - timedelta(hours=13)).isoformat())
+
+    observed, _data = await _observe_renewal(coordinator, change)
+    await _release_renewal_test(coordinator)
+    assert observed == [("mode", mode), True, True]
+
+
+async def test_attribute_only_update_of_fetch_time_is_no_new_information(coordinator, hass, entry):
+    polled = (dt_util.utcnow() - timedelta(hours=1)).isoformat()
+    hass.states.async_set("sensor.solcast_polled", polled)
+    hass.config_entries.async_update_entry(entry, options={
+        **entry.options, "sources": {"cell_spread": "sensor.cs"},
+        "forecast_polled_source": "sensor.solcast_polled"})
+    hass.states.async_set("sensor.cs", "0.010", {"unit_of_measurement": "V"})
+    coordinator.async_listen_sources()
+    try:
+        revision, soft = coordinator._revision, coordinator._soft_revision
+        hass.states.async_set("sensor.solcast_polled", polled, {"friendly_name": "neu"})
+        await hass.async_block_till_done()
+        assert (coordinator._revision, coordinator._soft_revision) == (revision, soft)
+        hass.states.async_set("sensor.solcast_polled", dt_util.utcnow().isoformat(), {"friendly_name": "neu"})
+        await hass.async_block_till_done()
+        assert (coordinator._revision, coordinator._soft_revision) == (revision, soft + 1)
+        hass.states.async_set("sensor.solcast_polled", "unavailable")
+        await hass.async_block_till_done()
+        assert coordinator._revision == revision + 1
+    finally:
+        await _release_renewal_test(coordinator)

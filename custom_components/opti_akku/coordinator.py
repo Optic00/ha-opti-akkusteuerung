@@ -733,7 +733,11 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not keys and event.data["entity_id"] == polled_source:
                 # A new valid fetch time is information; an unusable one
                 # invalidates the forecast and any running write at once.
-                if forecast_polled_at(new_state) is not None:
+                # An attribute-only update keeps the fetch time: no change.
+                polled_at = forecast_polled_at(new_state)
+                if polled_at is not None and polled_at == forecast_polled_at(event.data.get("old_state")):
+                    return
+                if polled_at is not None:
                     self._soft_revision += 1
                 else:
                     self._revision += 1
@@ -1697,20 +1701,12 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             and cell_voltage_throttle.stricter(fresh_limit, params)):
                         return False
                     # A PV forecast (also one only configured for the demand
-                    # profile) that went stale during the write supersedes it
-                    # (#264 review): the PV credit came from the older status.
-                    if pv_state == "ready":
-                        try:
-                            fresh_pv_state, _ = pv_forecast_hours(
-                                self._ha_states,
-                                ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
-                                 (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))),
-                                checked_at,
-                                max_age=captured_options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
-                        except Exception:  # noqa: BLE001 - unreadable now means not current
-                            return False
-                        if fresh_pv_state != "ready":
-                            return False
+                    # profile) that went stale during the write supersedes a
+                    # command that may rest on it (#264 review). Pause and
+                    # discharge-only never charge on a PV forecast.
+                    if mode not in ("Akku Pause", "Akku nur Entladen") and not self._pv_inputs_still_ready(
+                            result, captured_options, demand_sources, checked_at, pv_state):
+                        return False
                     previously_valid = {key for key in source_keys if key not in source_errors}
                     return not (previously_valid & fresh_errors.keys())
 
@@ -2234,6 +2230,42 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             battery_model=self._battery_model,
         )
 
+    def _ambitious_pv_timeline(self, options, demand_sources, now, quantile, sun_attributes):
+        """The ambitious precharge's PV time series; the write guard re-checks the same one."""
+        sources = options.get("sources", {})
+        return ambitious_precharge.pv_timeline(
+            [[self._ha_states.get(entity) for entity in (today, tomorrow) if entity]
+             for today, tomorrow in (
+                 (sources.get("forecast_today"), sources.get("forecast_tomorrow")),
+                 (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow")))],
+            now, max_age=options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE), quantile=quantile,
+            daylight=(sun_attributes.get("next_rising"), sun_attributes.get("next_setting")))
+
+    def _pv_inputs_still_ready(self, result, options, demand_sources, now, pv_state) -> bool:
+        """Whether every PV forecast path the decision used is still usable (#264 review)."""
+        try:
+            if pv_state == "ready":
+                sources = options.get("sources", {})
+                fresh, _ = pv_forecast_hours(
+                    self._ha_states,
+                    ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
+                     (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))),
+                    now, max_age=options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
+                if fresh != "ready":
+                    return False
+            if getattr(result, "decision_id", None) == ambitious_precharge.DECISION:
+                cfg = ambitious_precharge.option_config(options)
+                if cfg is None:
+                    return False
+                status, _ = self._ambitious_pv_timeline(
+                    options, demand_sources, now, cfg["quantile"],
+                    result.attributes.get("sun.sun") or {})
+                if status != "ready":
+                    return False
+        except Exception:  # noqa: BLE001 - unreadable now means not current
+            return False
+        return True
+
     def _apply_ambitious_precharge(self, result, now, states, options, demand_sources):
         """Optional night grid charge for the whole coming day (#222); fail closed."""
         cfg = ambitious_precharge.option_config(options)
@@ -2245,15 +2277,9 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if settings.get("input_boolean.opti_prognose_netzladen") is not True:
                 self._ambitious_charging = False
                 return result, {"status": "grid_charging_off", "controls_battery": False}
-            sources = options.get("sources", {})
             sun_attributes = result.attributes.get("sun.sun") or {}
-            pv_status, pv_hours = ambitious_precharge.pv_timeline(
-                [[self._ha_states.get(entity) for entity in (today, tomorrow) if entity]
-                 for today, tomorrow in (
-                     (sources.get("forecast_today"), sources.get("forecast_tomorrow")),
-                     (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow")))],
-                now, max_age=options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE), quantile=cfg["quantile"],
-                daylight=(sun_attributes.get("next_rising"), sun_attributes.get("next_setting")))
+            pv_status, pv_hours = self._ambitious_pv_timeline(
+                options, demand_sources, now, cfg["quantile"], sun_attributes)
             capacity = finite(states.get("sensor.opti_battery_capacity_kwh")) or 0.0
             curve = self._parse_charge_curve()
 

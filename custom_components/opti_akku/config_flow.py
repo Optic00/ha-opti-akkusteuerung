@@ -50,7 +50,7 @@ from .sbs import PROFILE_SMA_SBS, SbsDevice  # noqa: F401  (SbsDevice is patched
 from .sunny_island import PROFILE_SMA_SUNNY_ISLAND, READ_ONLY_SMA_PROFILES
 from .sma import MODEL_NAMES, MODEL_POWER_W, SmaDevice, UnsupportedDeviceError, ac_surplus_suggestion_w
 from .device import DeviceError
-from .source_quality import DEFAULT_FORECAST_MAX_AGE, measurement_max_age, reported_recently
+from .source_quality import DEFAULT_FORECAST_MAX_AGE, forecast_polled_at, measurement_max_age, reported_recently
 
 CONF_UNIT_ID = "unit_id"
 CONF_PROFILE = "profile"
@@ -133,6 +133,12 @@ def _sources_schema(defaults: dict[str, Any], section: str, *, shadow_mode: bool
             vol.Coerce(int),
         )
         schema[vol.Required("single_inverter", default=defaults.get("single_inverter", False))] = BooleanSelector()
+    elif section == "forecast":
+        # Optional fetch time of the forecast (#264), e.g. Solcast api_last_polled.
+        polled = defaults.get("forecast_polled_source")
+        marker = (vol.Optional("forecast_polled_source", description={"suggested_value": polled})
+                  if polled else vol.Optional("forecast_polled_source"))
+        schema[marker] = EntitySelector(EntitySelectorConfig(domain=["sensor", "input_datetime"]))
     elif section == "tariff":
         schema[vol.Required("price_unit", default=defaults.get("price_unit", "EUR/kWh"))] = SelectSelector(
             SelectSelectorConfig(options=["EUR/kWh", "ct/kWh"]))
@@ -235,6 +241,7 @@ SHADOW_COPY_OPTIONS = frozenset({
     "tibber_home", "tibber_entry_id", "tibber_eur_confirmed", "price_windows", "charge_curve", "notification_service",
     "ev_preparation", "demand_forecast", "arbitrage_estimate", "source_observation",
     "evcc_comparison", "peak_rank_control", "ambitious_precharge",
+    "forecast_polled_source",
 }) - {"settings", "single_writer_confirmed", "shadow_reference_mode"}
 SHADOW_COPY_CONNECTION = frozenset({
     CONF_HOST, CONF_PORT, CONF_UNIT_ID, CONF_PROFILE, "backend", "serial_number",
@@ -428,6 +435,9 @@ class WizardSections:
                         errors[key] = "price_unit_mismatch"
         if section == "forecast" and any(sources.get(k) for k in keys) and not all(sources.get(k) for k in keys):
             errors["base"] = "forecast_set_required"
+        if section == "forecast" and (polled := draft.get("forecast_polled_source")):
+            if forecast_polled_at(self.hass.states.get(polled)) is None:
+                errors["forecast_polled_source"] = "invalid_timestamp"
         if section == "ev":
             for key in ("ev1_power", "ev2_power"):
                 source = self.hass.states.get(sources.get(key, ""))
@@ -479,6 +489,11 @@ class WizardSections:
                     connection["huawei_sources"]["battery_temp"] = user_input["huawei_battery_temp"]
                 else:
                     connection["huawei_sources"].pop("battery_temp", None)
+            if section == "forecast":
+                if user_input.get("forecast_polled_source"):
+                    draft["forecast_polled_source"] = user_input["forecast_polled_source"]
+                else:
+                    draft.pop("forecast_polled_source", None)
             if section == "finish":
                 draft["shadow_reference_mode"] = user_input.get("shadow_reference_mode") or ""
             if section == "battery":

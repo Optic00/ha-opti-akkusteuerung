@@ -67,7 +67,7 @@ from .sources import build_inputs, finite
 from .plant import plant_entity_ids, plant_semantic_fingerprint
 from .load_profile import LoadProfile
 from .clipping import clipping_forecast
-from .source_quality import DEFAULT_FORECAST_MAX_AGE
+from .source_quality import DEFAULT_FORECAST_MAX_AGE, ForecastPollStates
 from .negative_price_hold import NegativePriceHoldShadow, negative_price_hold_check
 from .peak_rank import HOLD_DECISION as PEAK_RANK_HOLD_DECISION
 from .peak_rank import PeakRankShadow, apply_peak_rank_hold, peak_rank_check
@@ -761,7 +761,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             unsubscribe()
 
     def _add_sun(self, states: dict, attrs: dict, now: datetime) -> None:
-        state = self.hass.states.get("sun.sun")
+        state = self._ha_states.get("sun.sun")
         if state is not None:
             states["sun.sun"] = state.state
             attrs["sun.sun"] = dict(state.attributes)
@@ -1035,6 +1035,24 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             data.update(self._journal_status())
         return data
 
+    @property
+    def _ha_states(self) -> Any:
+        """HA states; forecast entities age with the optional fetch-time entity (#264)."""
+        options = self.entry.options
+
+        def mapping(value: Any) -> Mapping[str, Any]:
+            return value if isinstance(value, Mapping) else {}
+
+        sources = mapping(options.get("sources"))
+        demand = mapping(mapping(options.get("demand_forecast")).get("sources"))
+        polled = options.get("forecast_polled_source")
+        return ForecastPollStates(
+            self.hass.states,
+            (sources.get("forecast_today"), sources.get("forecast_tomorrow"),
+             sources.get("forecast_remaining"), demand.get("pv_today"), demand.get("pv_tomorrow")),
+            polled if isinstance(polled, str) and polled else None,
+        )
+
     @contextmanager
     def _auxiliary_guard(self, name: str):
         """Log a failing auxiliary step once per incident and continue."""
@@ -1224,7 +1242,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             input_options["price_provider"] = "entities"
             input_options["sources"] = {k: v for k, v in input_options.get("sources", {}).items()
                                         if not k.startswith(("price_", "forecast_"))}
-        states, attributes, source_errors = build_inputs(self._measurements, input_options, self.hass.states, now,
+        states, attributes, source_errors = build_inputs(self._measurements, input_options, self._ha_states, now,
                                                          price_snapshot=self._current_price_snapshot())
         score_opt_in = captured_options.get("demand_forecast", {}).get("house_includes_ev") is True
         score_load_error = None
@@ -1241,7 +1259,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             value, score_load_error = profile_house_value(
                 {"online": self._online, "states": states, "source_errors": source_errors},
-                captured_options, self.hass.states, now,
+                captured_options, self._ha_states, now,
                 house_key="sensor.opti_base_load_raw_w" if nonlegacy else "sensor.opti_house_consumption_w",
                 excluded_ev_sources=captured_options.get("excluded_load_sources", ()) if nonlegacy else (),
             )
@@ -1294,7 +1312,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not isinstance(demand_sources, dict):
             demand_sources = {}
         comparison_states = {
-            entity_id: self.hass.states.get(entity_id)
+            entity_id: self._ha_states.get(entity_id)
             for entity_id in demand_sources.values()
             if isinstance(entity_id, str)
         }
@@ -1314,7 +1332,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 demand_input,
                 self.settings,
                 captured_options,
-                self.hass.states,
+                self._ha_states,
                 dt_util.DEFAULT_TIME_ZONE,
                 self._load_source_fingerprint,
                 model=self._battery_model,
@@ -1363,7 +1381,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._demand_forecast, now,
                 {"online": self._online, "states": states, "source_errors": source_errors,
                  "demand_forecast": demand_report},
-                self.settings, captured_options, self.hass.states,
+                self.settings, captured_options, self._ha_states,
                 dt_util.DEFAULT_TIME_ZONE, self._load_source_fingerprint)
         except Exception:
             _LOGGER.exception("Peak load profile unavailable; using configured load")
@@ -1375,7 +1393,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             sources = captured_options.get("sources", {})
             pv_state, pv_attributes = pv_forecast_hours(
-                self.hass.states,
+                self._ha_states,
                 ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
                  (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))),
                 now, max_age=captured_options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
@@ -1392,7 +1410,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             for forecast_entity in candidates:
                 clipping_value, clipping_attributes = clipping_forecast(
-                    self.hass.states.get(forecast_entity) if forecast_entity else None,
+                    self._ha_states.get(forecast_entity) if forecast_entity else None,
                     self.settings.get("input_number.akkusteuerung_wr_ac_ueberschuss_grenze"),
                     now, dt_util.DEFAULT_TIME_ZONE,
                     soc=states.get("sensor.opti_soc"),
@@ -1409,10 +1427,10 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         attributes["sensor.opti_clipping_forecast_kwh"] = {"source": forecast_entity, **clipping_attributes}
         ev_cfg = captured_options.get("ev_preparation", {})
         ev_signals = command_signals(
-            ev_cfg, self.hass.states, now, dt_util.DEFAULT_TIME_ZONE
+            ev_cfg, self._ha_states, now, dt_util.DEFAULT_TIME_ZONE
         )
         ev_preparation = self._ev_preparation.update(
-            ev_cfg, self.hass.states, now, states, finite(self.settings.get("input_number.maxsoc")),
+            ev_cfg, self._ha_states, now, states, finite(self.settings.get("input_number.maxsoc")),
             self.strategy_enabled and self.manual_mode is None and self._online
             and self.settings.get("input_boolean.akku_opti_automatik") is True,
             can_prepare=not source_errors and states.get("sun.sun") == "above_horizon",
@@ -1626,7 +1644,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     checked_at = dt_util.utcnow()
                     if ev_cfg.get("enabled") is True and command_signals(
                         ev_cfg,
-                        self.hass.states,
+                        self._ha_states,
                         checked_at,
                         dt_util.DEFAULT_TIME_ZONE,
                     ) != ev_signals:
@@ -1634,7 +1652,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     fresh_states, fresh_attributes, fresh_errors = build_inputs(
                         self._measurements,
                         input_options,
-                        self.hass.states,
+                        self._ha_states,
                         checked_at,
                         price_snapshot=self._current_price_snapshot(),
                     )
@@ -2143,7 +2161,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             forecast_entity, pv_slots = None, []
             max_age = options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE)
             for candidate in forecast_entities:
-                if candidate and (pv_slots := pv_intervals(self.hass.states, {"pv_today": candidate}, now,
+                if candidate and (pv_slots := pv_intervals(self._ha_states, {"pv_today": candidate}, now,
                                                            max_age=max_age)):
                     forecast_entity = candidate
                     break
@@ -2214,7 +2232,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             sources = options.get("sources", {})
             sun_attributes = result.attributes.get("sun.sun") or {}
             pv_status, pv_hours = ambitious_precharge.pv_timeline(
-                [[self.hass.states.get(entity) for entity in (today, tomorrow) if entity]
+                [[self._ha_states.get(entity) for entity in (today, tomorrow) if entity]
                  for today, tomorrow in (
                      (sources.get("forecast_today"), sources.get("forecast_tomorrow")),
                      (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow")))],
@@ -2402,7 +2420,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if url:
                     self._schedule_evcc_fetch(url)
                 if entity:
-                    state = self.hass.states.get(entity)
+                    state = self._ha_states.get(entity)
                     suggestion = suggestion_status(
                         state.attributes if state else None, state.state if state else None,
                         state.last_reported if state else None, now)
@@ -2481,7 +2499,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_status, pv_hourly, periods = "no_forecast", {}, []
             for today, tomorrow in ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
                                     (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))):
-                entities = [self.hass.states.get(entity) for entity in (today, tomorrow) if entity]
+                entities = [self._ha_states.get(entity) for entity in (today, tomorrow) if entity]
                 pv_status, pv_hourly = pv_forecast_hourly(
                     entities, now, max_age=options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
                 if pv_status == "ready":
@@ -2635,7 +2653,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             probe = getattr(self.device, "last_probe_registers", {})
             data["source_observation"] = self._source_observation.update(
-                now, self._measurements, self.hass.states, options, self._online,
+                now, self._measurements, self._ha_states, options, self._online,
                 data["source_errors"], data["connection_status"], probe if isinstance(probe, dict) else {})
         except Exception as err:
             _LOGGER.debug("Source observation unavailable: %s", type(err).__name__)
@@ -2676,7 +2694,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._stopping or self._journal_jobs or self._shadow_snapshot.get("status") != "running":
             return None
         reference_id = self._shadow_snapshot.get("reference_entity", "")
-        reference = self.hass.states.get(reference_id) if reference_id else None
+        reference = self._ha_states.get(reference_id) if reference_id else None
         return self._start_journal_job(
             self._async_journal_record_job(self._journal_sample(data), dict(self.settings),
                                            reference.state if reference else None, now),

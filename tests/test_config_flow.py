@@ -2757,3 +2757,23 @@ async def test_charge_curve_selector_rejects_out_of_range_values(hass, item):
 def test_charge_curve_is_copied_to_shadow_entries():
     from custom_components.opti_akku.config_flow import SHADOW_COPY_OPTIONS
     assert "charge_curve" in SHADOW_COPY_OPTIONS
+
+
+async def test_forecast_fetch_time_source_is_validated_and_kept(hass):
+    """Optional last forecast fetch (#264): a timestamp or nothing."""
+    entry = MockConfigEntry(domain=DOMAIN, data=CONNECTION, options={"sources": {}, "single_inverter": True})
+    entry.add_to_hass(hass)
+    hass.states.async_set("sensor.polled_text", "gestern")
+    hass.states.async_set("sensor.polled", "2026-12-06T09:00:00+00:00", {"device_class": "timestamp"})
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "forecast"})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], form_values(result, {"forecast_polled_source": "sensor.polled_text"}))
+    assert result["errors"]["forecast_polled_source"] == "invalid_timestamp"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], form_values(result, {"forecast_polled_source": "sensor.polled"}))
+    assert not result.get("errors")
+    flow = hass.config_entries.options._progress[result["flow_id"]]
+    assert flow._draft["forecast_polled_source"] == "sensor.polled"
+    hass.config_entries.options.async_abort(result["flow_id"])

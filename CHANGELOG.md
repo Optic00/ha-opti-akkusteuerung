@@ -8,6 +8,8 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ## [Unreleased]
 
+## [2026.12-beta2] - 2026-12-06
+
 ### Hinzugefügt
 
 - **Ladeleistung nach höchster Zellspannung drosseln.** Neue optionale Quelle
@@ -911,7 +913,8 @@ Alle Korrekturen aus [#196](https://github.com/Optic00/ha-opti-akkusteuerung/pul
 - Frühere YAML-Lösung bleibt im Legacy-Archiv erhalten. Bestehende
   Integrationseinträge bei der Migration beibehalten.
 
-[Unreleased]: https://github.com/Optic00/ha-opti-akkusteuerung/compare/2026.12-beta1...HEAD
+[Unreleased]: https://github.com/Optic00/ha-opti-akkusteuerung/compare/2026.12-beta2...HEAD
+[2026.12-beta2]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.12-beta2
 [2026.12-beta1]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.12-beta1
 [2026.11-beta11]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.11-beta11
 [2026.11-beta10]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.11-beta10

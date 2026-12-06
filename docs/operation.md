@@ -153,6 +153,23 @@ Sperre wäre das Fenster dann offen und der Akku könnte mitten in der Spitze
 laden, obwohl Stunden später günstigere Preise folgen. Laden bei negativen
 Preisen ist davon nicht betroffen.
 
+Eine Spitze beendet das Fenster nur, wenn sich Vorladen für sie gegen das bis
+dahin erreichbare Tief lohnt. Eine knappe Mini-Spitze am Abend (etwa 54,6 gegen
+52,2 ct) lässt das Fenster offen, damit ein tieferes Nachttief dahinter zählt
+(#276). Ohne gültiges Akkumodell endet das Fenster wie bisher an der ersten
+Spitze.
+
+Nur zur Beobachtung (Schattenwert, steuert nichts) zeigt die Peak-Reserve das
+**Nachladetal**: das günstigste Nicht-Spitzen-Tief vor der nächsten Spitze, die
+teurer ist als der laufende Slot (`nachlade_tal_preis_ct`,
+`nachlade_tal_beginn`). `nachlade_tal_kwh` ist, was die Slots bis 2 ct über dem
+Tief bei der eingestellten maximalen Ladeleistung laden könnten,
+`nachlade_tal_bedarf_kwh` die Peak-Reserve über dem Mindest-SoC.
+`tal_entladen_schatten` ist an, wenn das Tal reicht und der laufende Preis die
+Vorladeschwelle des Akkumodells gegen das Tal schlägt. Dann würde Entladen statt
+Halten wahrscheinlich sparen. Ob die Leiter später danach entscheidet, hängt von
+dieser Beobachtung ab (#276).
+
 Peak-Vorladen muss sich außerdem rechnen. Der feste **Preisabstand für Netzladen**
 (Standard 10 ct/kWh) bleibt als Mindestdifferenz zum Peak-Durchschnitt bestehen.
 Zusätzlich muss der erwartete Spitzenpreis die Ladekosten samt Lade- und

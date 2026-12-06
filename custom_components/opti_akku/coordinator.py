@@ -2285,6 +2285,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 feed_in_ct=settings.get("input_number.opti_einspeiseverguetung_ct"),
                 maxsoc=settings.get("input_number.maxsoc"),
                 battery_model=self._battery_model,
+                load_hours=(result.attributes.get("sensor.opti_peak_load_profile") or {}).get("hours"),
+                fallback_load_kw=settings.get("input_number.opti_peak_verbrauch_kw"),
             )
             if ambitious:
                 window = ambitious_precharge.standby_window(ambitious, window)

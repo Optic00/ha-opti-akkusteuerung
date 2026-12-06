@@ -134,13 +134,12 @@ def test_refill_needs_the_full_spread_to_the_peak_average():
     assert check(price_series=series(night=30.0), spread_ct=22)["refill_kind"] == "pv_horizon"
 
 
-def test_night_peak_slots_lower_the_spread_average():
-    # At 42 ct the night counts as peak itself. Like the template, the average
-    # starts at the full hour: from 07:00 it is (2 x 42, 4 x 51, 53) / 7 = 48.71 ct.
-    assert check(spread_ct=10)["refill_kind"] == "pv_horizon"
-    assert check(spread_ct=7)["refill_kind"] == "pv_horizon"
-    result = check(spread_ct=6.5)
-    assert (result["possible_refill_kind"], result["possible_refill_at"]) == ("grid_precharge", local(19, 7, 0).isoformat())
+def test_night_peak_slots_are_no_precharge_refill():
+    # At 42 ct the night counts as peak itself. Like the template
+    # (aktueller_slot_peak blocks peak precharging, issue #276), a peak slot is
+    # no grid refill however small the spread is.
+    for spread_ct in (10, 7, 6.5):
+        assert check(spread_ct=spread_ct)["refill_kind"] == "pv_horizon"
 
 
 @pytest.mark.parametrize(
@@ -189,14 +188,15 @@ def test_later_slot_counts_only_up_to_the_horizon():
     assert result["verdict"] == "discharge"
 
 
-def test_refill_in_the_last_peak_slot_still_counts():
+def test_refill_in_the_last_peak_slot_does_not_count():
     today = day_prices(30.0, ((17, 0), (17, 15), 100.0), ((17, 30), (17, 45), 44.0),
                        ((17, 45), (18, 0), 50.0))
     result = check(now=local(18, 17, 30), price_series={"today": today, "tomorrow": []},
                    horizon_end=local(18, 18, 0).isoformat(), load_hours={}, soc=6.3)
-    # From 17:00 the peak average is 64.67 ct, 14.67 ct above the 50 ct slot.
-    assert (result["possible_refill_kind"], result["possible_refill_at"]) == ("grid_precharge", local(18, 17, 45).isoformat())
-    assert result["verdict"] == "uncertain"
+    # The 50 ct slot is a peak itself; the template blocks precharging there
+    # (aktueller_slot_peak), so it is no possible refill (issue #276).
+    assert "possible_refill_kind" not in result
+    assert result["verdict"] == "hold"
 
 
 def test_window_starts_at_the_local_full_hour():
@@ -685,3 +685,137 @@ def test_stored_slots_compete_only_above_the_hold_spread(hold_spread, verdict):
                    horizon_end=local(19, 11, 0).isoformat())
     assert result["status"] == "ready"
     assert result["verdict"] == verdict
+
+
+def test_mini_peak_does_not_end_refill_window_issue_276():
+    """Wie das Template: Die knappe 21:00-Spitze (54,6 ct) beendet das
+    Ladefenster nicht, und im Peak-Slot selbst wird nicht vorgeladen. Das erste
+    mögliche Nachladen liegt im Nachttief statt um 20:45 (52,24 ct)."""
+    from tests.test_peak_precharge_mini_peak import _prices
+
+    today, tomorrow = _prices()
+    result = check(
+        now=datetime(2026, 12, 2, 20, 35, tzinfo=TZ),
+        price_series={"today": today, "tomorrow": tomorrow},
+        horizon_end=datetime(2026, 12, 3, 23, 0, tzinfo=TZ).isoformat(),
+        load_hours={}, surcharge_ct=10, soc=94, maxsoc=100, battery_model=DEFAULT,
+    )
+    assert (result["possible_refill_kind"], result["possible_refill_at"]) == (
+        "grid_precharge", datetime(2026, 12, 2, 23, 45, tzinfo=TZ).astimezone(UTC).isoformat())
+
+
+def test_peak_slot_never_counts_as_precharge_refill():
+    args = dict(price=30, minimum=None, average=60, spread=10, feed_in=7, soc=None,
+                reserve_soc=None, maxsoc=95, score=None, model=NEUTRAL)
+    assert _grid_charge_possible(**args) == "grid_precharge"
+    assert _grid_charge_possible(**args, peak_slot=True) is None
+    assert _grid_charge_possible(**{**args, "feed_in": 35}, peak_slot=True) == "grid_below_feed_in"
+
+
+def _own_slot_prices():
+    return day_prices(50.0, ((4, 45), (5, 0), 0.0), ((5, 0), (5, 15), 30.0),
+                      ((5, 15), (5, 30), 60.0), ((5, 30), (5, 45), 20.0), ((18, 0), (20, 0), 80.0))
+
+
+def test_refill_classifies_the_candidate_from_its_own_slot():
+    # From 04:46 the 30-ct slot beats the 0-ct slot before it and counts as
+    # peak. Evaluated at 05:00 the template no longer sees 0 ct: 30 ct is no
+    # peak, the window ends at the 60-ct slot, and it precharges at 05:00
+    # (Codex review PR 285, round 2).
+    result = check(now=local(18, 4, 46), price_series={"today": _own_slot_prices(), "tomorrow": []},
+                   horizon_end=local(18, 21, 0).isoformat(), load_hours={}, surcharge_ct=10,
+                   soc=50, battery_model=DEFAULT)
+    assert (result["possible_refill_kind"], result["possible_refill_at"]) == (
+        "grid_precharge", local(18, 5, 0).isoformat())
+
+
+def test_template_precharges_in_the_own_slot_case():
+    from tests.battery_model_fixture import model_attributes, model_states
+
+    engine = StrategyEngine()
+    values = {
+        "input_boolean.akku_opti_automatik": "on",
+        "input_boolean.opti_prognose_netzladen": "on",
+        "sensor.opti_soc": 50,
+        "sensor.opti_battery_capacity_kwh": 12.8,
+        "sensor.opti_price_current_ct_kwh": 30.0,
+        "sensor.opti_forecast_score": 0,
+        "sensor.opti_forecast_score_tomorrow": 0,
+        "sensor.opti_price_level": "NORMAL",
+        "binary_sensor.opti_peak_reserve_aktiv": "on",
+        "binary_sensor.opti_peak_horizont_lang": "on",
+        "input_number.minsoc": 5,
+        "input_number.maxsoc": 95,
+        "input_number.opti_peak_verbrauch_kw": 0.8,
+        "input_number.opti_peak_min_aufschlag_ct": 10,
+        "input_number.opti_netzlade_spread_ct": 10,
+        "input_select.akkusteuerung_modus": "Akku Dynamisch",
+        "sun.sun": "below_horizon",
+        **model_states(),
+    }
+    result = engine.evaluate(
+        values, {"sensor.opti_price_series": {"today": _own_slot_prices()}, **model_attributes()},
+        datetime(2026, 10, 18, 5, 5, tzinfo=TZ))
+    attrs = result.attributes["sensor.opti_peak_reserve_soc"]
+    assert attrs["aktueller_slot_peak"] is False
+    assert attrs["min_preis_vor_peak_ct"] == 30.0
+    assert result.decision_id == "peak_precharge"
+
+
+def _replay_r3_prices():
+    today = day_prices(35.0, ((4, 45), (5, 0), 0.0), ((5, 0), (5, 15), 30.0),
+                       ((5, 15), (5, 30), 55.0), ((5, 30), (5, 45), 20.0))
+    return {"today": today, "tomorrow": [35.0] * 96}
+
+
+def test_refill_rejects_candidate_below_future_peak_economic_floor():
+    # Codex review PR 285, round 3: at 05:00 the template stays in peak_l4
+    # (future peak price 35.14 < 40.37 ct) and precharges only at 05:30.
+    result = check(now=local(18, 4, 46), price_series=_replay_r3_prices(),
+                   horizon_end=local(19, 17, 0).isoformat(), load_hours={}, surcharge_ct=10,
+                   soc=10, battery_model=DEFAULT)
+    assert (result["possible_refill_kind"], result["possible_refill_at"]) == (
+        "grid_precharge", local(18, 5, 30).isoformat())
+
+
+def _two_peak_prices():
+    # 32 ct base, peaks at 39 ct (17:45) and 50 ct (18:00), in different hours.
+    return {"today": day_prices(32.0, ((17, 45), (18, 0), 39.0), ((18, 0), (18, 15), 50.0)),
+            "tomorrow": []}
+
+
+def test_refill_economics_weight_peaks_with_the_load_profile():
+    # Codex review round 4: 6 kW at 39 ct and 0.8 kW at 50 ct give 40.29 ct,
+    # below the 40.37-ct floor for 30 ct; duration alone would give 44.5 ct.
+    prices = _two_peak_prices()
+    prices["today"][64:68] = [30.0] * 4  # 16:00-17:00 window at 30 ct
+    load = {str(int(local(18, 17).timestamp())): 6000.0}
+    args = dict(now=local(18, 15, 50), price_series=prices, horizon_end=local(18, 18, 15).isoformat(),
+                surcharge_ct=5, spread_ct=5, soc=10, battery_model=DEFAULT, feed_in_ct=0)
+    unweighted = check(load_hours={}, **args)
+    weighted = check(load_hours=load, **args)
+    assert unweighted.get("possible_refill_at") == local(18, 16, 0).isoformat()
+    assert "possible_refill_kind" not in weighted
+
+
+def test_refill_economics_stop_at_the_horizon_end():
+    # Horizon ends one minute into the 50-ct peak: it counts for one minute,
+    # so the mean is 39.69 ct, below the 40.37-ct floor for 30 ct.
+    prices = _two_peak_prices()
+    prices["today"][64:68] = [30.0] * 4
+    result = check(now=local(18, 15, 50), price_series=prices, horizon_end=local(18, 18, 1).isoformat(),
+                   load_hours={}, surcharge_ct=5, spread_ct=5, soc=10, battery_model=DEFAULT,
+                   feed_in_ct=0)
+    assert "possible_refill_kind" not in result
+
+
+def test_refill_without_future_peak_is_no_precharge():
+    from custom_components.opti_akku.peak_rank import _refill
+
+    start = local(18, 17)
+    slots = [(start + timedelta(minutes=15 * i), start + timedelta(minutes=15 * (i + 1)), p)
+             for i, p in enumerate([80.0, 80.0, 20.0, 20.0])]
+    # From 17:30 both 80-ct peaks have ended; the template has no future peak
+    # price and does not precharge.
+    assert _refill(slots, {0, 1}, 2, local(18, 18, 0), TZ, grid=True, spread=10, feed_in=0,
+                   maxsoc=95, surcharge=10, charging=False, model=DEFAULT) is None

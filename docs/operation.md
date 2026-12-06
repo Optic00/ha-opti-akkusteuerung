@@ -159,14 +159,20 @@ dahin erreichbare Tief lohnt. Eine knappe Mini-Spitze am Abend (etwa 54,6 gegen
 (#276). Das gilt auch für das Laden bei negativen Preisen, das dasselbe Fenster
 nutzt. Ohne gültiges Akkumodell endet das Fenster wie bisher an der ersten
 Spitze. Der Rangschutz (`peak_rank`) rechnet sein mögliches Nachladen nach
-derselben Regel und zählt einen Spitzen-Slot selbst nie als Vorladefenster.
+derselben Fensterregel. Er stuft jeden Kandidaten-Slot aus dessen eigener
+Stunde ein und zählt einen Slot, der dort selbst Spitze ist, nicht als
+Vorladefenster. Laden unter der Einspeisevergütung bleibt dort möglich. Den
+Spread misst er weiter am ungewichteten Mittel der Spitzen, das Template am
+lastgewichteten; der Rangschutz ist eine Näherung.
 
 Nur zur Beobachtung (Schattenwert, steuert nichts) zeigt die Peak-Reserve das
 **Nachladetal**: das günstigste Nicht-Spitzen-Tief vor der nächsten Spitze, die
 teurer ist als der laufende Slot (`nachlade_tal_preis_ct`,
 `nachlade_tal_beginn`). `nachlade_tal_kwh` ist, was die Slots bis 2 ct über dem
 Tief bei der eingestellten maximalen Ladeleistung laden könnten,
-`nachlade_tal_bedarf_kwh` die Peak-Reserve über dem Mindest-SoC.
+`nachlade_tal_bedarf_kwh` die gesamte Peak-Reserve über dem Mindest-SoC
+(vorsichtig, nicht nur der Bedarf bis zum Tal). Der letzte Slot zählt nur bis
+zum Horizontende.
 `tal_entladen_schatten` ist an, wenn das Tal reicht und der laufende Preis die
 Vorladeschwelle des Akkumodells gegen das Tal schlägt. Dann würde Entladen statt
 Halten wahrscheinlich sparen. Ob die Leiter später danach entscheidet, hängt von

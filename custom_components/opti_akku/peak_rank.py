@@ -186,6 +186,23 @@ def _grid_charge_possible(*, price: float, minimum: float | None, average: float
     return None
 
 
+def _peaks_from_own_slot(slots: Sequence[Slot], view: Sequence[int], index: int, *,
+                         surcharge: float, spread: float, model: BatteryModel) -> set[int]:
+    """Peak slots as the template classifies them when evaluated in that slot.
+
+    The template ends the charging window at a forward peak and blocks
+    precharging in a slot that is a peak itself (``aktueller_slot_peak``). It
+    classifies from that slot's own full hour, so this does too instead of
+    reusing the classification from now.
+    """
+    start = slots[index][0]
+    low = min(slots[i][2] for i in view)
+    peaks, _stored, _percentile = _classify(
+        slots, view, start, prices=[slot[2] for slot in slots], window_min=low,
+        surcharge=surcharge, model=model, spread=spread)
+    return peaks
+
+
 def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, timezone: tzinfo, *,
             grid: bool, percentile: set[int] | None = None, spread: float, feed_in: float, maxsoc: float,
             surcharge: float, charging: bool, model: BatteryModel) -> tuple[int, str] | None:
@@ -210,13 +227,17 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
         view = [i for i in range(limit) if slots[i][0] >= hour]
         low = min(slots[i][2] for i in view)
         future_peaks = {i for i in view if i in peaks and slots[i][2] >= low + surcharge}
+        # Window and peak-slot block as the template sees them in that slot:
+        # classified from its own full hour, not from today's view (#276).
+        own_peaks = _peaks_from_own_slot(slots, view, index, surcharge=surcharge,
+                                         spread=spread, model=model)
         before_peak: list[float] = []
         forward: float | None = None
         for i in view:
             # Expired slots still count for the peak average, not the price window.
             if slots[i][1] <= slots[index][0]:
                 continue
-            if i in future_peaks:
+            if i in own_peaks:
                 # Issue #276, as the template: only a peak that pays off
                 # against the low reachable before it ends the window.
                 if (not model.economics_valid or forward is None
@@ -235,7 +256,7 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
             spread=spread, feed_in=feed_in, maxsoc=maxsoc,
             # Heutige Messwerte belegen weder SoC noch Reserve/Score dieses Slots.
             soc=None, reserve_soc=None, score=None, charging=charging, model=model,
-            peak_slot=index in future_peaks,
+            peak_slot=index in own_peaks,
         )
         if kind is not None:
             return index, kind

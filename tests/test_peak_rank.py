@@ -710,3 +710,52 @@ def test_peak_slot_never_counts_as_precharge_refill():
     assert _grid_charge_possible(**args) == "grid_precharge"
     assert _grid_charge_possible(**args, peak_slot=True) is None
     assert _grid_charge_possible(**{**args, "feed_in": 35}, peak_slot=True) == "grid_below_feed_in"
+
+
+def _own_slot_prices():
+    return day_prices(50.0, ((4, 45), (5, 0), 0.0), ((5, 0), (5, 15), 30.0),
+                      ((5, 15), (5, 30), 60.0), ((5, 30), (5, 45), 20.0), ((18, 0), (20, 0), 80.0))
+
+
+def test_refill_classifies_the_candidate_from_its_own_slot():
+    # From 04:46 the 30-ct slot beats the 0-ct slot before it and counts as
+    # peak. Evaluated at 05:00 the template no longer sees 0 ct: 30 ct is no
+    # peak, the window ends at the 60-ct slot, and it precharges at 05:00
+    # (Codex review PR 285, round 2).
+    result = check(now=local(18, 4, 46), price_series={"today": _own_slot_prices(), "tomorrow": []},
+                   horizon_end=local(18, 21, 0).isoformat(), load_hours={}, surcharge_ct=10,
+                   soc=50, battery_model=DEFAULT)
+    assert (result["possible_refill_kind"], result["possible_refill_at"]) == (
+        "grid_precharge", local(18, 5, 0).isoformat())
+
+
+def test_template_precharges_in_the_own_slot_case():
+    from tests.battery_model_fixture import model_attributes, model_states
+
+    engine = StrategyEngine()
+    values = {
+        "input_boolean.akku_opti_automatik": "on",
+        "input_boolean.opti_prognose_netzladen": "on",
+        "sensor.opti_soc": 50,
+        "sensor.opti_battery_capacity_kwh": 12.8,
+        "sensor.opti_price_current_ct_kwh": 30.0,
+        "sensor.opti_forecast_score": 0,
+        "sensor.opti_forecast_score_tomorrow": 0,
+        "sensor.opti_price_level": "NORMAL",
+        "binary_sensor.opti_peak_reserve_aktiv": "on",
+        "binary_sensor.opti_peak_horizont_lang": "on",
+        "input_number.minsoc": 5,
+        "input_number.maxsoc": 95,
+        "input_number.opti_peak_verbrauch_kw": 0.8,
+        "input_number.opti_peak_min_aufschlag_ct": 10,
+        "input_number.opti_netzlade_spread_ct": 10,
+        "input_select.akkusteuerung_modus": "Akku Dynamisch",
+        "sun.sun": "below_horizon",
+        **model_states(),
+    }
+    result = engine.evaluate(
+        values, {"sensor.opti_price_series": {"today": _own_slot_prices()}, **model_attributes()},
+        datetime(2026, 10, 18, 5, 5, tzinfo=TZ))
+    attrs = result.attributes["sensor.opti_peak_reserve_soc"]
+    assert attrs["aktueller_slot_peak"] is False
+    assert attrs["min_preis_vor_peak_ct"] == 30.0

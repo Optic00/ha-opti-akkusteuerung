@@ -1104,7 +1104,7 @@ template_blocks:
               {% if (ist_peak or gespeichert) and (fw.aktuell is none or p > fw.aktuell) %}
                 {% set f.tal_ende = true %}
               {% elif not ist_peak and not f.tal_ende %}
-                {% set f.tal_slots = f.tal_slots + [[p, slot_h, (t | as_local).isoformat()]] %}
+                {% set f.tal_slots = f.tal_slots + [[p, remaining_h, (t | as_local).isoformat()]] %}
               {% endif %}
             {% endif %}
             {% if t + timedelta(hours=slot_h) > now() %}

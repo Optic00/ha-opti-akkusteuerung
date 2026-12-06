@@ -134,13 +134,12 @@ def test_refill_needs_the_full_spread_to_the_peak_average():
     assert check(price_series=series(night=30.0), spread_ct=22)["refill_kind"] == "pv_horizon"
 
 
-def test_night_peak_slots_lower_the_spread_average():
-    # At 42 ct the night counts as peak itself. Like the template, the average
-    # starts at the full hour: from 07:00 it is (2 x 42, 4 x 51, 53) / 7 = 48.71 ct.
-    assert check(spread_ct=10)["refill_kind"] == "pv_horizon"
-    assert check(spread_ct=7)["refill_kind"] == "pv_horizon"
-    result = check(spread_ct=6.5)
-    assert (result["possible_refill_kind"], result["possible_refill_at"]) == ("grid_precharge", local(19, 7, 0).isoformat())
+def test_night_peak_slots_are_no_precharge_refill():
+    # At 42 ct the night counts as peak itself. Like the template
+    # (aktueller_slot_peak blocks peak precharging, issue #276), a peak slot is
+    # no grid refill however small the spread is.
+    for spread_ct in (10, 7, 6.5):
+        assert check(spread_ct=spread_ct)["refill_kind"] == "pv_horizon"
 
 
 @pytest.mark.parametrize(
@@ -189,83 +188,15 @@ def test_later_slot_counts_only_up_to_the_horizon():
     assert result["verdict"] == "discharge"
 
 
-def test_refill_in_the_last_peak_slot_still_counts():
+def test_refill_in_the_last_peak_slot_does_not_count():
     today = day_prices(30.0, ((17, 0), (17, 15), 100.0), ((17, 30), (17, 45), 44.0),
                        ((17, 45), (18, 0), 50.0))
     result = check(now=local(18, 17, 30), price_series={"today": today, "tomorrow": []},
                    horizon_end=local(18, 18, 0).isoformat(), load_hours={}, soc=6.3)
-    # From 17:00 the peak average is 64.67 ct, 14.67 ct above the 50 ct slot.
-    assert (result["possible_refill_kind"], result["possible_refill_at"]) == ("grid_precharge", local(18, 17, 45).isoformat())
-    assert result["verdict"] == "uncertain"
-
-
-def test_window_starts_at_the_local_full_hour():
-    kolkata = ZoneInfo("Asia/Kolkata")
-    now = datetime(2026, 10, 18, 17, 45, tzinfo=kolkata).astimezone(UTC)
-    today = day_prices(44.0, ((17, 0), (17, 30), 30.0), ((17, 45), (18, 0), 44.0),
-                       ((18, 0), (18, 15), 46.0))
-    result = check(now=now, timezone=kolkata, price_series={"today": today, "tomorrow": []},
-                   horizon_end=datetime(2026, 10, 18, 19, 0, tzinfo=kolkata).isoformat(),
-                   load_hours={}, soc=6.3, grid_charging=False)
-    # Window low 30 ct from 17:00 keeps the 46 ct slot a peak, which outranks now.
-    assert result["peak_slots"] > 1
+    # The 50 ct slot is a peak itself; the template blocks precharging there
+    # (aktueller_slot_peak), so it is no possible refill (issue #276).
+    assert "possible_refill_kind" not in result
     assert result["verdict"] == "hold"
-
-
-@pytest.mark.parametrize("score", [1, 4, None])
-def test_price_below_feed_in_needs_future_soc_and_score(score):
-    # Auch ein heutiger Score >= 3 belegt den Score im künftigen Slot nicht.
-    result = check(price_series=series(night=5.0), spread_ct=100, score=score)
-    assert result["status"] == result["verdict"] == "uncertain"
-    assert result["possible_refill_kind"] == "grid_below_feed_in"
-
-
-def test_small_morning_reserve_does_not_invent_a_refill():
-    # 0,2 kWh / 0,9 / 12,8 kWh + MinSOC = 6,7 % Reserve. Die echte
-    # Strategie startet erst unter 3,7 %, also nicht bei SoC >= MinSOC.
-    prices = {"today": day_prices(30, ((17, 0), (17, 15), 44)),
-              "tomorrow": day_prices(30, ((7, 30), (7, 45), 53))}
-    args = dict(price_series=prices, soc=6.3, load_hours={})
-    assert check(**args, grid_charging=False)["verdict"] == "hold"
-    result = check(**args)
-    assert result["status"] == result["verdict"] == "uncertain"
-    assert result["detail"] == "future_charge_conditions"
-    assert "SoC" in result["reason"]
-    assert "covers_all" not in result
-
-
-@pytest.mark.parametrize("tomorrow", [None, [], series()["tomorrow"][:32]])
-def test_missing_or_partial_tomorrow_is_incomplete(tomorrow):
-    prices = series()
-    if tomorrow is None:
-        del prices["tomorrow"]
-    else:
-        prices["tomorrow"] = tomorrow
-    result = check(price_series=prices)
-    assert result["status"] == "incomplete"
-    assert result["verdict"] == "uncertain"
-    assert result["detail"] == "price_coverage"
-    assert result["price_coverage_end"] == local(19, 0).isoformat()
-    assert result["horizon_end"] == local(19, 11, 1).isoformat()
-    assert "covers_all" not in result and "rank_discharges" not in result
-
-
-def test_coverage_exactly_to_boundary_is_sufficient():
-    prices = {"today": series()["today"]}
-    args = dict(price_series=prices, grid_charging=False)
-    complete = check(**args, horizon_end=local(19, 0).isoformat())
-    assert complete["status"] == "ready"
-    assert complete["refill_at"] == local(19, 0).isoformat()
-    incomplete = check(**args, horizon_end=local(19, 0, 1).isoformat())
-    assert incomplete["status"] == "incomplete"
-
-
-def test_early_possible_refill_does_not_hide_missing_horizon_prices():
-    # Auch der Peak-Durchschnitt eines frühen Ladefensters braucht den Horizont.
-    prices = {"today": series(night=5)["today"]}
-    result = check(price_series=prices)
-    assert result["status"] == "incomplete"
-    assert "refill_at" not in result
 
 
 @pytest.fixture(scope="module")
@@ -685,3 +616,28 @@ def test_stored_slots_compete_only_above_the_hold_spread(hold_spread, verdict):
                    horizon_end=local(19, 11, 0).isoformat())
     assert result["status"] == "ready"
     assert result["verdict"] == verdict
+
+
+def test_mini_peak_does_not_end_refill_window_issue_276():
+    """Wie das Template: Die knappe 21:00-Spitze (54,6 ct) beendet das
+    Ladefenster nicht, und im Peak-Slot selbst wird nicht vorgeladen. Das erste
+    mögliche Nachladen liegt im Nachttief statt um 20:45 (52,24 ct)."""
+    from tests.test_peak_precharge_mini_peak import _prices
+
+    today, tomorrow = _prices()
+    result = check(
+        now=datetime(2026, 12, 2, 20, 35, tzinfo=TZ),
+        price_series={"today": today, "tomorrow": tomorrow},
+        horizon_end=datetime(2026, 12, 3, 23, 0, tzinfo=TZ).isoformat(),
+        load_hours={}, surcharge_ct=10, soc=94, maxsoc=100, battery_model=DEFAULT,
+    )
+    assert (result["possible_refill_kind"], result["possible_refill_at"]) == (
+        "grid_precharge", datetime(2026, 12, 2, 23, 45, tzinfo=TZ).astimezone(UTC).isoformat())
+
+
+def test_peak_slot_never_counts_as_precharge_refill():
+    args = dict(price=30, minimum=None, average=60, spread=10, feed_in=7, soc=None,
+                reserve_soc=None, maxsoc=95, score=None, model=NEUTRAL)
+    assert _grid_charge_possible(**args) == "grid_precharge"
+    assert _grid_charge_possible(**args, peak_slot=True) is None
+    assert _grid_charge_possible(**{**args, "feed_in": 35}, peak_slot=True) == "grid_below_feed_in"

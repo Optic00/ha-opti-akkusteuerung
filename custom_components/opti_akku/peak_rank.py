@@ -157,7 +157,8 @@ def _hour_start(at: datetime, timezone: tzinfo) -> datetime:
 def _grid_charge_possible(*, price: float, minimum: float | None, average: float | None,
                           spread: float, feed_in: float, soc: float | None,
                           reserve_soc: float | None, maxsoc: float, score: float | None,
-                          model: BatteryModel, charging: bool = False) -> str | None:
+                          model: BatteryModel, charging: bool = False,
+                          peak_slot: bool = False) -> str | None:
     """Ladebedingungen aus decisions.yaml; fehlende Zukunftswerte sind nur möglich.
 
     Einstieg: SoC < Ziel - 3, Fenster bis Tief + 0,5 ct. Bereits laufendes
@@ -175,7 +176,9 @@ def _grid_charge_possible(*, price: float, minimum: float | None, average: float
             and (soc is None or soc < maxsoc - stopband)):
         return "grid_below_feed_in"
     economic_band = ECONOMIC_HOLD_BAND_CT if charging else 0.0
-    if (average is not None and average - price >= spread
+    # The template never precharges in a slot that is a peak itself
+    # (``aktueller_slot_peak``); charging below feed-in is not affected.
+    if (not peak_slot and average is not None and average - price >= spread
             and model.economics_valid
             and average + economic_band >= model.minimum_high_price(price)
             and (soc is None or reserve_soc is None or soc < reserve_soc - stopband)):
@@ -191,8 +194,9 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
     Mirrors the grid branches of decisions.yaml as seen from that slot. Like
     the peak reserve template, it looks from the start of that slot's full
     hour: the peak average includes earlier peaks of the same hour. The
-    charging window uses only remaining slots before the next peak, with
-    the lowest price plus the entry or hold band. A charge
+    charging window uses only remaining non-peak slots before the next peak
+    that pays off against the low before it (issue #276), with the lowest
+    price plus the entry or hold band. A charge
     after the last peak protects nothing and does not count.
     """
     if not grid:
@@ -207,13 +211,20 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
         low = min(slots[i][2] for i in view)
         future_peaks = {i for i in view if i in peaks and slots[i][2] >= low + surcharge}
         before_peak: list[float] = []
+        forward: float | None = None
         for i in view:
             # Expired slots still count for the peak average, not the price window.
             if slots[i][1] <= slots[index][0]:
                 continue
             if i in future_peaks:
-                break
-            before_peak.append(slots[i][2])
+                # Issue #276, as the template: only a peak that pays off
+                # against the low reachable before it ends the window.
+                if (not model.economics_valid or forward is None
+                        or slots[i][2] >= _economic_floor(forward, spread, model)):
+                    break
+            else:
+                before_peak.append(slots[i][2])
+            forward = slots[i][2] if forward is None else min(forward, slots[i][2])
         # Spread average over percentile peaks, as the template; economic
         # peaks only when there is none (issue #231).
         spread_peaks = [i for i in view if i in future_peaks and (percentile is None or i in percentile)]
@@ -224,6 +235,7 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
             spread=spread, feed_in=feed_in, maxsoc=maxsoc,
             # Heutige Messwerte belegen weder SoC noch Reserve/Score dieses Slots.
             soc=None, reserve_soc=None, score=None, charging=charging, model=model,
+            peak_slot=index in future_peaks,
         )
         if kind is not None:
             return index, kind

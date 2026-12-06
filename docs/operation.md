@@ -156,8 +156,10 @@ Preisen ist davon nicht betroffen.
 Eine Spitze beendet das Fenster nur, wenn sich Vorladen für sie gegen das bis
 dahin erreichbare Tief lohnt. Eine knappe Mini-Spitze am Abend (etwa 54,6 gegen
 52,2 ct) lässt das Fenster offen, damit ein tieferes Nachttief dahinter zählt
-(#276). Ohne gültiges Akkumodell endet das Fenster wie bisher an der ersten
-Spitze.
+(#276). Das gilt auch für das Laden bei negativen Preisen, das dasselbe Fenster
+nutzt. Ohne gültiges Akkumodell endet das Fenster wie bisher an der ersten
+Spitze. Der Rangschutz (`peak_rank`) rechnet sein mögliches Nachladen nach
+derselben Regel und zählt einen Spitzen-Slot selbst nie als Vorladefenster.
 
 Nur zur Beobachtung (Schattenwert, steuert nichts) zeigt die Peak-Reserve das
 **Nachladetal**: das günstigste Nicht-Spitzen-Tief vor der nächsten Spitze, die

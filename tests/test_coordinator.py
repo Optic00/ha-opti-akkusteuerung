@@ -7262,25 +7262,34 @@ async def test_ambitious_hourly_forecast_going_stale_supersedes_its_command(coor
     assert observed == [("mode", mode), True, not stale]
 
 
-async def test_switch_to_another_pv_source_during_write_supersedes_it(coordinator, hass, entry):
+def _halfhour_rows(first, count, start=None):
+    start = start or dt_util.utcnow().replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    return [{"period_start": (start + timedelta(minutes=30 * i)).isoformat(), "pv_estimate10": 1.0,
+             "pv_estimate": 1.0} for i in range(first, first + count)]
+
+
+@pytest.mark.parametrize("shared_today", [False, True])
+async def test_switch_to_another_pv_source_during_write_supersedes_it(coordinator, hass, entry, shared_today):
     # The strategy used the demand profile's longer P10 series. When it fails
     # mid-write, the shorter main forecast is "ready" too, but the command was
-    # not computed with it (#264 review R3).
-    now = dt_util.utcnow()
-    start = now.replace(minute=0, second=0, microsecond=0)
-    short = [{"period_start": (start + timedelta(minutes=30 * i)).isoformat(), "pv_estimate10": 1.0,
-              "pv_estimate": 1.0} for i in range(3)]
-    hass.states.async_set("sensor.solcast_main", "3", {"detailedForecast": short, "unit_of_measurement": "kWh"})
-    hass.states.async_set("sensor.solcast_demand", "12", {"detailedForecast": _solcast_detail_today()})
+    # not computed with it (#264 review R3/R4). With a shared today sensor only
+    # the pair index tells the two apart.
+    demand = ({"pv_today": "sensor.solcast_main", "pv_tomorrow": "sensor.solcast_demand"} if shared_today
+              else {"pv_today": "sensor.solcast_demand"})
+    hass.states.async_set("sensor.solcast_main", "3",
+                          {"detailedForecast": _halfhour_rows(0, 6), "unit_of_measurement": "kWh"})
+    hass.states.async_set("sensor.solcast_demand", "12",
+                          {"detailedForecast": _halfhour_rows(6 if shared_today else 0, 90)})
     hass.config_entries.async_update_entry(entry, options={
-        **entry.options,
-        "demand_forecast": {"enabled": True, "sources": {"pv_today": "sensor.solcast_demand"}}})
+        **entry.options, "demand_forecast": {"enabled": True, "sources": demand}})
     coordinator.settings["input_boolean.akku_opti_automatik"] = True
     charging = _charging_evaluation()
     with patch.object(coordinator.engine, "evaluate", return_value=charging):
         mode = await _confirm_first_command(
             coordinator, hass, entry, {"forecast_today": "sensor.solcast_main"}, {}
         )
+    # The demand pair won (index 1), whatever the time of day.
+    assert coordinator._pv_pair(entry.options, demand, dt_util.utcnow()) == 1
 
     async def change():
         hass.states.async_set("sensor.solcast_demand", "unavailable")
@@ -7288,6 +7297,7 @@ async def test_switch_to_another_pv_source_during_write_supersedes_it(coordinato
     with patch.object(coordinator.engine, "evaluate", return_value=charging):
         observed, _data = await _observe_renewal(coordinator, change)
     await _release_renewal_test(coordinator)
+    assert coordinator._pv_pair(entry.options, demand, dt_util.utcnow()) == 0
     assert observed == [("mode", mode), True, False]
 
 
@@ -7333,3 +7343,17 @@ async def test_attribute_only_update_of_fetch_time_is_no_new_information(coordin
         assert coordinator._revision == revision + 1
     finally:
         await _release_renewal_test(coordinator)
+
+
+async def test_pv_guard_fails_closed(coordinator, entry):
+    from types import SimpleNamespace
+
+    from custom_components.opti_akku import ambitious_precharge
+
+    now = dt_util.utcnow()
+    ambitious = SimpleNamespace(decision_id=ambitious_precharge.DECISION, attributes={})
+    # The option went away or no source pair was recorded: not current.
+    assert not coordinator._pv_inputs_still_ready(ambitious, dict(entry.options), {}, now, None, 0)
+    with patch("custom_components.opti_akku.coordinator.pv_forecast_hours", side_effect=RuntimeError):
+        other = SimpleNamespace(decision_id="other", attributes={})
+        assert not coordinator._pv_inputs_still_ready(other, dict(entry.options), {}, now, 0, None)

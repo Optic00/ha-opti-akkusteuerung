@@ -80,7 +80,7 @@ from .refill_comparison import RefillReserveComparison, refill_reserve_check
 from .evcc_comparison import FETCH_INTERVAL as EVCC_FETCH_INTERVAL, EvccComparison, derive_plan, evcc_check, fetch_evopt, suggestion_status
 from .demand_comparison import build_strategy_comparison, remaining_day_profile
 from .peak_load import peak_load_profile
-from .precharge_pv import ENTITY as PV_FORECAST_HOURS, pv_forecast_hours
+from .precharge_pv import ENTITY as PV_FORECAST_HOURS, pv_forecast_hours, pv_forecast_pair
 from .ev_preparation import EVPreparation, apply_preparation, command_signals
 from .observation import SourceObservation
 from .recovery import RecoveryState
@@ -1404,9 +1404,11 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
                  (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))),
                 now, max_age=captured_options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
+            # The write guard re-checks exactly this pair (#264 review).
+            pv_pair = self._pv_pair(captured_options, demand_sources, now) if pv_state == "ready" else None
         except Exception as err:  # A missing PV credit is the old, safe behaviour.
             _LOGGER.debug("PV forecast hours unavailable: %s", type(err).__name__)
-            pv_state, pv_attributes = "error", {"status": "error", "halfhours": {}}
+            pv_state, pv_attributes, pv_pair = "error", {"status": "error", "halfhours": {}}, None
         states[PV_FORECAST_HOURS] = pv_state
         attributes[PV_FORECAST_HOURS] = pv_attributes
         # Observation only: the strategy never reads this estimate. A daily-total
@@ -1708,7 +1710,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # discharge-only never charge on a PV forecast.
                     if mode not in ("Akku Pause", "Akku nur Entladen") and not self._pv_inputs_still_ready(
                             result, captured_options, demand_sources, checked_at,
-                            pv_attributes.get("source") if pv_state == "ready" else None,
+                            pv_pair,
                             self._ambitious_pv_index):
                         return False
                     previously_valid = {key for key in source_keys if key not in source_errors}
@@ -2257,7 +2259,16 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                           if pair and ambitious_precharge.pv_timeline([pair], now, **kwargs)[0] == "ready"), None)
         return status, hours, index
 
-    def _pv_inputs_still_ready(self, result, options, demand_sources, now, pv_source, ambitious_index) -> bool:
+    def _pv_pair(self, options, demand_sources, now) -> int | None:
+        """Index of the source pair behind ``sensor.opti_pv_forecast_hours``, as in the cycle."""
+        sources = options.get("sources", {})
+        return pv_forecast_pair(
+            self._ha_states,
+            ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
+             (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))),
+            now, max_age=options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
+
+    def _pv_inputs_still_ready(self, result, options, demand_sources, now, pv_pair, ambitious_index) -> bool:
         """Whether the PV forecast the command rests on is still the same usable one (#264 review).
 
         An ambitious precharge command rests on its own time series only;
@@ -2272,15 +2283,9 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 status, _, index = self._ambitious_pv_timeline(
                     options, demand_sources, now, cfg["quantile"], result.attributes.get("sun.sun") or {})
                 return status == "ready" and index == ambitious_index
-            if pv_source is None:
+            if pv_pair is None:
                 return True
-            sources = options.get("sources", {})
-            fresh, attributes = pv_forecast_hours(
-                self._ha_states,
-                ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
-                 (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))),
-                now, max_age=options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
-            return fresh == "ready" and attributes.get("source") == pv_source
+            return self._pv_pair(options, demand_sources, now) == pv_pair
         except Exception:  # noqa: BLE001 - unreadable now means not current
             return False
 

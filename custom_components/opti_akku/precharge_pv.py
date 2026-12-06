@@ -99,14 +99,34 @@ def pv_forecast_hours(
     peak. ``halfhours`` maps the UTC half-hour start in epoch seconds, as
     text, to the mean P10 power of that half hour in kW.
     """
+    best, source, _index = _best_pair(states, source_pairs, now, max_age)
+    status = "ready" if best else "no_forecast"
+    return status, {"status": status, "quantile": QUANTILE, "source": source, "halfhours": best}
+
+
+def pv_forecast_pair(
+    states: Any,
+    source_pairs: Iterable[tuple[str | None, str | None]],
+    now: datetime,
+    *,
+    max_age: float,
+) -> int | None:
+    """Index of the source pair :func:`pv_forecast_hours` uses, ``None`` without one.
+
+    Two pairs may share their today entity; only the index tells them apart.
+    """
+    return _best_pair(states, source_pairs, now, max_age)[2]
+
+
+def _best_pair(states: Any, source_pairs: Iterable[tuple[str | None, str | None]], now: datetime,
+               max_age: float) -> tuple[dict[str, float], str | None, int | None]:
     best: dict[str, float] = {}
-    source = None
-    for today, tomorrow in source_pairs:
+    source = index = None
+    for position, (today, tomorrow) in enumerate(source_pairs):
         if not today and not tomorrow:
             continue
         entities = [entity for entity in (today, tomorrow) if entity]
         halfhours = _contiguous(_rows(states, entities, now, max_age), now)
         if len(halfhours) > len(best):
-            best, source = halfhours, today or tomorrow
-    status = "ready" if best else "no_forecast"
-    return status, {"status": status, "quantile": QUANTILE, "source": source, "halfhours": best}
+            best, source, index = halfhours, today or tomorrow, position
+    return best, source, index

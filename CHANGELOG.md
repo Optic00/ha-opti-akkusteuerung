@@ -21,6 +21,20 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   Eine erreichte Stufe übersteht einen Neustart, und ein unplausibler Wert
   (etwa eine Packspannung) erscheint als Quellenfehler.
 
+### Behoben
+
+- **Fälliges Balancing hält nicht mehr gegen die Preisspitze (#277).** Ist der
+  Balancing-Watchdog auf PV-Vollladung, gibt die Peak-Leiter (L1/L2) PV-Laden
+  jetzt bis zum Abschluss-SoC frei statt nur bis `maxsoc`. Bisher deckelte sie den
+  Akku darunter, speiste den Überschuss ein, und der Zyklus blieb Tag für Tag
+  überfällig. In EXPENSIVE- und VERY_EXPENSIVE-Slots hält der Watchdog den Akku
+  außerdem nicht mehr in „nur Laden“: Er schaltet auf „Akku Dynamisch“, lädt PV
+  weiter bis zum Abschluss und entlädt bei Defizit, ohne Mindestladen aus dem
+  Netz. Läuft schon die Done-SoC-Bestätigung, greift eine EV-Sperre, die
+  Extrempreis-Reserve oder liegt der SoC in der Peak-Reserve, bleibt es bei
+  „nur Laden“. Während der Bestätigung überlässt die Peak-Leiter den Akku dem
+  Watchdog, damit Entladen den Abschluss nicht abbricht.
+
 ## [2026.12-beta1] - 2026-12-05
 
 ### Hinzugefügt

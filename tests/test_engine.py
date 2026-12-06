@@ -2401,3 +2401,23 @@ def test_score_backed_winter_horizon_keeps_score_origin_and_hysteresis():
                      _winter_attrs(dt.datetime(2027, 3, 1, 6, 53, tzinfo=TZ)), feb.replace(hour=23))
     assert march.states[entity] == "on"
     assert "Vorzustand an gehalten" in march.attributes[entity]["branch"]
+
+
+def test_peak_ladder_keeps_balancing_taper_while_pv_balancing_is_due():
+    # #277/Sourcery: L1 lädt bei fälligem PV-Balancing über maxsoc, der Taper gilt weiter.
+    now = NOW.replace(hour=14)
+    states = measurements(**{
+        SOC: 97, DAYS: 40, "input_number.opti_balancing_intervall_tage": 14,
+        "sensor.opti_price_current_ct_kwh": 50, "sun.sun": "above_horizon",
+        "sensor.opti_forecast_remaining_today_kwh": 0,
+        "sensor.opti_forecast_today_kwh": 0,
+        "sensor.opti_forecast_tomorrow_kwh": 0,
+    })
+    attrs = solar_attrs(now)
+    attrs["sensor.opti_price_series"] = {"today": [10] * 14 + [50] * 4 + [10] * 6,
+                                         "tomorrow": [10] * 24}
+    result = evaluate(states=states, attributes=attrs, now=now)
+    assert result.states["sensor.opti_balancing_watchdog"] == "pv"
+    assert result.reason.startswith("Peak-Leiter L1")
+    assert result.mode == "Akku Dynamisch"
+    assert float(result.states[POWER]) == 200  # Balancing .02C wie im Watchdog-Zweig

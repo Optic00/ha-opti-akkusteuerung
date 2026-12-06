@@ -195,7 +195,7 @@
           "opti_forecast_optimismus": "Blends the cautious P10 forecast with the median: 0 % uses only P10, 100 % only the median. Default 0 %.",
           "opti_peak_verbrauch_kw": "Fallback house load during price peaks while no peak load profile is available. The peak reserve uses it to estimate how much battery the peaks need.",
           "opti_prognose_netzladen": "Allows grid charging for the reserve: with a poor forecast and a price below the feed-in tariff, and to precharge before price peaks. Without it the strategy does not charge from the grid in these cases.",
-          "forecast_polled_source": "Optional timestamp of the last successful forecast fetch, e.g. Solcast \"API last polled\" or an input_datetime with date and time. When set, forecasts count as old as this fetch, even if the integration rewrites its sensors from a cached fetch. If it is missing or invalid, forecasts count as stale."
+          "forecast_polled_source": "Optional timestamp of the last successful forecast fetch, e.g. Solcast \"API Last Polled\" or an input_datetime with date and time. When set, forecasts count as old as this fetch, even if the integration rewrites its sensors from a cached fetch. If it is missing or invalid, forecasts count as stale."
         }
       },
       "ev": {
@@ -883,7 +883,7 @@
           "opti_forecast_optimismus": "Blends the cautious P10 forecast with the median: 0 % uses only P10, 100 % only the median. Default 0 %.",
           "opti_peak_verbrauch_kw": "Fallback house load during price peaks while no peak load profile is available. The peak reserve uses it to estimate how much battery the peaks need.",
           "opti_prognose_netzladen": "Allows grid charging for the reserve: with a poor forecast and a price below the feed-in tariff, and to precharge before price peaks. Without it the strategy does not charge from the grid in these cases.",
-          "forecast_polled_source": "Optional timestamp of the last successful forecast fetch, e.g. Solcast \"API last polled\" or an input_datetime with date and time. When set, forecasts count as old as this fetch, even if the integration rewrites its sensors from a cached fetch. If it is missing or invalid, forecasts count as stale."
+          "forecast_polled_source": "Optional timestamp of the last successful forecast fetch, e.g. Solcast \"API Last Polled\" or an input_datetime with date and time. When set, forecasts count as old as this fetch, even if the integration rewrites its sensors from a cached fetch. If it is missing or invalid, forecasts count as stale."
         }
       },
       "ev": {

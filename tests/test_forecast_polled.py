@@ -32,7 +32,8 @@ def view(polled):
     states = States({"sensor.solcast_today": forecast(), "sensor.other": state("1")})
     if polled is not None:
         states["sensor.solcast_polled"] = polled
-    return ForecastPollStates(states, ("sensor.solcast_today", None), "sensor.solcast_polled")
+    return ForecastPollStates(states, ("sensor.solcast_today", None), "sensor.solcast_polled",
+                              lambda: NOW)
 
 
 def test_timestamp_sensor_and_input_datetime_are_parsed():
@@ -81,5 +82,35 @@ def test_older_entity_report_is_kept():
     # A fetch after the last sensor write does not make the forecast fresher.
     states = States({"sensor.solcast_today": forecast(reported=NOW - timedelta(hours=14)),
                      "sensor.solcast_polled": state(NOW.isoformat())})
-    polled_view = ForecastPollStates(states, ("sensor.solcast_today",), "sensor.solcast_polled")
+    polled_view = ForecastPollStates(states, ("sensor.solcast_today",), "sensor.solcast_polled",
+                                     lambda: NOW)
     assert polled_view.get("sensor.solcast_today").last_reported == NOW - timedelta(hours=14)
+
+
+def test_future_fetch_time_does_not_lift_the_cap():
+    # A broken clock must not make a cached forecast look fresh (#264 review).
+    states = view(state((NOW + timedelta(hours=2)).isoformat()))
+    status, _hours = pv_forecast_hourly([states.get("sensor.solcast_today")], NOW, max_age=43200)
+    assert status == "stale"
+    # Within the usual clock tolerance a fetch counts.
+    near = view(state((NOW + timedelta(seconds=30)).isoformat()))
+    assert near.get("sensor.solcast_today").last_reported == NOW
+
+
+def test_overflowing_fetch_time_is_unusable():
+    assert forecast_polled_at(state("0001-01-01T00:00:00+01:00")) is None
+    states = view(state("0001-01-01T00:00:00+01:00"))
+    status, _hours = pv_forecast_hourly([states.get("sensor.solcast_today")], NOW, max_age=43200)
+    assert status == "stale"
+
+
+def test_last_updated_keeps_the_older_real_change():
+    changed = NOW - timedelta(hours=20)
+    today = SimpleNamespace(state="12.3", attributes={}, last_reported=NOW, last_updated=changed)
+    states = States({"sensor.solcast_today": today,
+                     "sensor.solcast_polled": state((NOW - timedelta(hours=1)).isoformat())})
+    polled_view = ForecastPollStates(states, ("sensor.solcast_today",), "sensor.solcast_polled",
+                                     lambda: NOW)
+    capped = polled_view.get("sensor.solcast_today")
+    assert capped.last_reported == NOW - timedelta(hours=1)
+    assert capped.last_updated == changed

@@ -21,10 +21,11 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 - **Letzter Prognoseabruf als optionale Quelle (#264).** Unter **PV-Prognose**
   lässt sich ein Zeitstempel des letzten erfolgreichen Abrufs zuordnen (etwa
-  Solcast „API zuletzt abgefragt“). Dann gelten Prognosen höchstens so frisch wie
-  dieser Abruf, auch wenn die Integration ihre Sensoren aus einem älteren Abruf neu
-  schreibt. Fehlt der Zeitstempel, gelten sie als veraltet. Ohne Zuordnung ändert
-  sich nichts.
+  Solcast „Zeitpunkt letzter API-Abruf“). Dann gelten Prognosen höchstens so frisch
+  wie dieser Abruf, auch wenn die Integration ihre Sensoren aus einem älteren Abruf
+  neu schreibt. Fehlt der Zeitstempel, ist er ungültig oder liegt er in der Zukunft,
+  gelten sie als veraltet, und ein laufender Schreibbefehl wird verworfen. Ohne
+  Zuordnung ändert sich nichts.
 - **Schattenwert Nachladetal (#276).** Neue Attribute an der Peak-Reserve
   (`nachlade_tal_*`, `tal_entladen_schatten`) zeigen, ob vor der nächsten
   teureren Spitze ein Tal kommt, in dem der Akku wieder voll würde, und ob

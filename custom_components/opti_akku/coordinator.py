@@ -67,7 +67,7 @@ from .sources import build_inputs, finite
 from .plant import plant_entity_ids, plant_semantic_fingerprint
 from .load_profile import LoadProfile
 from .clipping import clipping_forecast
-from .source_quality import DEFAULT_FORECAST_MAX_AGE, ForecastPollStates
+from .source_quality import DEFAULT_FORECAST_MAX_AGE, forecast_poll_states, forecast_polled_at
 from .negative_price_hold import NegativePriceHoldShadow, negative_price_hold_check
 from .peak_rank import HOLD_DECISION as PEAK_RANK_HOLD_DECISION
 from .peak_rank import PeakRankShadow, apply_peak_rank_hold, peak_rank_check
@@ -715,7 +715,11 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def async_listen_sources(self) -> None:
-        ids = list(dict.fromkeys([*filter(None, self.entry.options.get("sources", {}).values()), *plant_entity_ids(self.entry.options), *self.entry.data.get("huawei_sources", {}).values()]))
+        polled_source = self.entry.options.get("forecast_polled_source")
+        polled_source = polled_source if isinstance(polled_source, str) and polled_source else None
+        ids = list(dict.fromkeys([*filter(None, self.entry.options.get("sources", {}).values()), *plant_entity_ids(self.entry.options), *self.entry.data.get("huawei_sources", {}).values(),
+                                  # A failing fetch-time entity makes the forecast stale (#264 review).
+                                  *filter(None, (polled_source,))]))
         if not ids:
             return
 
@@ -726,6 +730,16 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             sources = self.entry.options.get("sources", {})
             keys = [key for key, entity_id in sources.items() if entity_id == event.data["entity_id"]]
             new_state = event.data.get("new_state")
+            if not keys and event.data["entity_id"] == polled_source:
+                # A new valid fetch time is information; an unusable one
+                # invalidates the forecast and any running write at once.
+                if forecast_polled_at(new_state) is not None:
+                    self._soft_revision += 1
+                else:
+                    self._revision += 1
+                self.entry.async_create_background_task(self.hass, self.async_request_refresh(),
+                                                       "Opti source refresh")
+                return
             # A live power meter (or cell-voltage reading) may report every
             # second. Such observations queue reevaluation without cancelling
             # every multi-second write. Valid forecast, price series and cell
@@ -1038,20 +1052,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @property
     def _ha_states(self) -> Any:
         """HA states; forecast entities age with the optional fetch-time entity (#264)."""
-        options = self.entry.options
-
-        def mapping(value: Any) -> Mapping[str, Any]:
-            return value if isinstance(value, Mapping) else {}
-
-        sources = mapping(options.get("sources"))
-        demand = mapping(mapping(options.get("demand_forecast")).get("sources"))
-        polled = options.get("forecast_polled_source")
-        return ForecastPollStates(
-            self.hass.states,
-            (sources.get("forecast_today"), sources.get("forecast_tomorrow"),
-             sources.get("forecast_remaining"), demand.get("pv_today"), demand.get("pv_tomorrow")),
-            polled if isinstance(polled, str) and polled else None,
-        )
+        return forecast_poll_states(self.hass.states, self.entry.options, dt_util.utcnow)
 
     @contextmanager
     def _auxiliary_guard(self, name: str):
@@ -1695,6 +1696,21 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if (mode not in ("Akku Pause", "Akku nur Entladen")
                             and cell_voltage_throttle.stricter(fresh_limit, params)):
                         return False
+                    # A PV forecast (also one only configured for the demand
+                    # profile) that went stale during the write supersedes it
+                    # (#264 review): the PV credit came from the older status.
+                    if pv_state == "ready":
+                        try:
+                            fresh_pv_state, _ = pv_forecast_hours(
+                                self._ha_states,
+                                ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
+                                 (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))),
+                                checked_at,
+                                max_age=captured_options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
+                        except Exception:  # noqa: BLE001 - unreadable now means not current
+                            return False
+                        if fresh_pv_state != "ready":
+                            return False
                     previously_valid = {key for key in source_keys if key not in source_errors}
                     return not (previously_valid & fresh_errors.keys())
 

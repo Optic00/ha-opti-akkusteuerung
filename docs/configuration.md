@@ -307,11 +307,13 @@ Prognosesensoren auch ohne neuen Abruf neu, etwa Solcast beim Datumswechsel aus
 dem zwischengespeicherten Abruf. Dann wirkt eine Prognose frisch, obwohl der
 letzte Abruf fehlgeschlagen ist. Unter **PV-Prognose** lässt sich deshalb ein
 Zeitstempel des letzten erfolgreichen Abrufs zuordnen, bei Solcast der Sensor
-„API zuletzt abgefragt“ (`api_last_polled`), alternativ ein `input_datetime` mit
+„Zeitpunkt letzter API-Abruf“ (englisch „API Last Polled“, z. B. `sensor.solcast_pv_forecast_api_last_polled`), alternativ ein `input_datetime` mit
 Datum und Uhrzeit. Ist er gesetzt, gelten alle zugeordneten Prognosen (heute,
 morgen, verbleibend sowie die Solcast-Quellen des Bedarfsprofils) höchstens so
 frisch wie dieser Abruf. Fehlt der Zeitstempel oder ist er ungültig, gelten sie
-als veraltet (fail closed). Ohne Zuordnung bleibt alles wie bisher.
+als veraltet (fail closed), ebenso bei einem Zeitstempel in der Zukunft. Wird
+der Zeitstempel während eines Schreibbefehls ungültig oder zu alt, verwirft Opti
+den Befehl. Ohne Zuordnung bleibt alles wie bisher.
 
 **Upgrade:** Ein bestehender Eintrag behält seinen gespeicherten Wert, in der
 Regel die bisherigen 21600 Sekunden. Wer die neue Vorgabe möchte, setzt den

@@ -7162,3 +7162,44 @@ async def test_balancing_gate_knows_whether_a_forecast_is_configured(coordinator
     with patch.object(coordinator.engine, "evaluate", side_effect=spy):
         await coordinator._async_update_data()
     assert seen["flag"] == expected
+
+
+def _solcast_detail_today():
+    today = dt_util.now().date()
+    tz = dt_util.DEFAULT_TIME_ZONE
+    start = datetime(today.year, today.month, today.day, tzinfo=tz)
+    detail, cursor = [], start
+    while cursor.date() == today:
+        detail.append({"period_start": cursor.isoformat(), "pv_estimate": 1.0,
+                       "pv_estimate10": 1.0, "pv_estimate90": 1.0})
+        cursor = (cursor.astimezone(UTC) + timedelta(minutes=30)).astimezone(tz)
+    return detail
+
+
+@pytest.mark.parametrize("polled_after", ["unavailable", "stale"])
+async def test_demand_pv_forecast_going_stale_during_write_cancels_it(coordinator, hass, entry, polled_after):
+    # The PV credit may come from the demand profile's Solcast source alone.
+    # When its fetch time fails or turns old during the write, the command
+    # built on the fresh forecast is superseded (#264 review).
+    hass.states.async_set("sensor.solcast_demand", "12", {"detailedForecast": _solcast_detail_today()})
+    hass.states.async_set("sensor.solcast_polled", (dt_util.utcnow() - timedelta(hours=1)).isoformat())
+    hass.config_entries.async_update_entry(entry, options={
+        **entry.options,
+        "demand_forecast": {"enabled": True, "sources": {"pv_today": "sensor.solcast_demand"}},
+        "forecast_polled_source": "sensor.solcast_polled"})
+    mode = await _confirm_first_command(
+        coordinator, hass, entry, {"cell_spread": "sensor.cs"}, {"sensor.cs": ("0.010", "V")}
+    )
+    revision = coordinator._revision
+
+    async def change():
+        value = ("unavailable" if polled_after == "unavailable"
+                 else (dt_util.utcnow() - timedelta(hours=13)).isoformat())
+        hass.states.async_set("sensor.solcast_polled", value)
+
+    observed, data = await _observe_renewal(coordinator, change)
+    await _release_renewal_test(coordinator)
+    assert data["states"]["sensor.opti_pv_forecast_hours"] == "ready"
+    assert observed == [("mode", mode), True, False]
+    if polled_after == "unavailable":
+        assert coordinator._revision > revision

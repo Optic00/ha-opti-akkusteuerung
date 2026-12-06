@@ -50,7 +50,13 @@ from .sbs import PROFILE_SMA_SBS, SbsDevice  # noqa: F401  (SbsDevice is patched
 from .sunny_island import PROFILE_SMA_SUNNY_ISLAND, READ_ONLY_SMA_PROFILES
 from .sma import MODEL_NAMES, MODEL_POWER_W, SmaDevice, UnsupportedDeviceError, ac_surplus_suggestion_w
 from .device import DeviceError
-from .source_quality import DEFAULT_FORECAST_MAX_AGE, forecast_polled_at, measurement_max_age, reported_recently
+from .source_quality import (
+    DEFAULT_FORECAST_MAX_AGE,
+    forecast_poll_states,
+    forecast_polled_at,
+    measurement_max_age,
+    reported_recently,
+)
 
 CONF_UNIT_ID = "unit_id"
 CONF_PROFILE = "profile"
@@ -1020,7 +1026,9 @@ class WizardSections:
         demand_sources = demand.get("sources", {}) if isinstance(demand, dict) and demand.get("enabled") is True else {}
         if not isinstance(demand_sources, dict):
             demand_sources = {}
-        pairs = [[self.hass.states.get(entity) for entity in (today, tomorrow) if entity]
+        # Same view as at runtime: an old fetch makes the forecast stale (#264 review).
+        states = forecast_poll_states(self.hass.states, self._draft, dt_util.utcnow)
+        pairs = [[states.get(entity) for entity in (today, tomorrow) if entity]
                  for today, tomorrow in (
                      (sources.get("forecast_today"), sources.get("forecast_tomorrow")),
                      (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow")))]

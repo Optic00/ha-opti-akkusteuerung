@@ -195,7 +195,7 @@
           "opti_forecast_optimismus": "Mischt die vorsichtige P10-Prognose mit dem Median: 0 % nutzt nur P10, 100 % nur den Median. Standard 0 %.",
           "opti_peak_verbrauch_kw": "Ersatzwert für die Hauslast in Preisspitzen, solange kein Peak-Lastprofil vorliegt. Damit schätzt die Peak-Reserve, wie viel Akku die Spitzen brauchen.",
           "opti_prognose_netzladen": "Erlaubt Netzladen für die Reserve: bei schlechter Prognose und Preisen unter der Einspeisevergütung sowie zum Vorladen vor Preisspitzen. Ohne diese Freigabe lädt die Strategie in diesen Fällen nicht aus dem Netz.",
-          "forecast_polled_source": "Optionaler Zeitstempel des letzten erfolgreichen Prognoseabrufs, etwa Solcast „API zuletzt abgefragt“ oder ein input_datetime mit Datum und Uhrzeit. Ist er gesetzt, gelten Prognosen höchstens so frisch wie dieser Abruf, auch wenn die Integration ihre Sensoren aus einem zwischengespeicherten Abruf neu schreibt. Fehlt er oder ist er ungültig, gelten Prognosen als veraltet."
+          "forecast_polled_source": "Optionaler Zeitstempel des letzten erfolgreichen Prognoseabrufs, etwa Solcast „Zeitpunkt letzter API-Abruf“ oder ein input_datetime mit Datum und Uhrzeit. Ist er gesetzt, gelten Prognosen höchstens so frisch wie dieser Abruf, auch wenn die Integration ihre Sensoren aus einem zwischengespeicherten Abruf neu schreibt. Fehlt er oder ist er ungültig, gelten Prognosen als veraltet."
         }
       },
       "ev": {
@@ -883,7 +883,7 @@
           "opti_forecast_optimismus": "Mischt die vorsichtige P10-Prognose mit dem Median: 0 % nutzt nur P10, 100 % nur den Median. Standard 0 %.",
           "opti_peak_verbrauch_kw": "Ersatzwert für die Hauslast in Preisspitzen, solange kein Peak-Lastprofil vorliegt. Damit schätzt die Peak-Reserve, wie viel Akku die Spitzen brauchen.",
           "opti_prognose_netzladen": "Erlaubt Netzladen für die Reserve: bei schlechter Prognose und Preisen unter der Einspeisevergütung sowie zum Vorladen vor Preisspitzen. Ohne diese Freigabe lädt die Strategie in diesen Fällen nicht aus dem Netz.",
-          "forecast_polled_source": "Optionaler Zeitstempel des letzten erfolgreichen Prognoseabrufs, etwa Solcast „API zuletzt abgefragt“ oder ein input_datetime mit Datum und Uhrzeit. Ist er gesetzt, gelten Prognosen höchstens so frisch wie dieser Abruf, auch wenn die Integration ihre Sensoren aus einem zwischengespeicherten Abruf neu schreibt. Fehlt er oder ist er ungültig, gelten Prognosen als veraltet."
+          "forecast_polled_source": "Optionaler Zeitstempel des letzten erfolgreichen Prognoseabrufs, etwa Solcast „Zeitpunkt letzter API-Abruf“ oder ein input_datetime mit Datum und Uhrzeit. Ist er gesetzt, gelten Prognosen höchstens so frisch wie dieser Abruf, auch wenn die Integration ihre Sensoren aus einem zwischengespeicherten Abruf neu schreibt. Fehlt er oder ist er ungültig, gelten Prognosen als veraltet."
         }
       },
       "ev": {

@@ -1,6 +1,6 @@
 # Release-Plan: von Beta zur stabilen Version
 
-Stand: 05.12.2026, geprüft gegen `main` auf `f2a12af` (2026.12-beta1).
+Stand: 06.12.2026, geprüft gegen `main` auf `4c7b4b6` (nach 2026.12-beta1).
 Der Befund in den Tabellen stammt vom 14.11.2026 (`9bf0107`, 2026.11-beta8);
 den aktuellen Stand fasst „Umsetzungsstand“ zusammen. Versionen zählen je
 Veröffentlichungsmonat (`JJJJ.MM-betaN`), siehe `docs/development.md`.
@@ -34,14 +34,14 @@ Was eine stabile Version noch aufhält, sind vor allem drei Dinge:
 
 ## Umsetzungsstand
 
-Stand 05.12.2026 (2026.12-beta1):
+Stand 06.12.2026 (nach 2026.12-beta1):
 
 - **Silber vollständig:** Mit #249 ist auch `log-when-unavailable` erfüllt.
 - **P0 offen:** #151 (SMA-Hardware und Ausfallverhalten) ist der längste Pfad.
   #155 ist erledigt. Für #222 fehlt der Live-Nachweis einer Nacht mit Netzladen
   trotz Standby; der Wintermodus-Fix (#270) ist in 2026.12-beta1.
-- **Feature-Freeze ab 2026.12-beta2** (entschieden 05.12.2026). beta2 enthält die Fehlerkorrektur #277 (#278) und die Ladedrossel
-  nach höchster Zellspannung (Schutz vor BMS-Überspannung). Der Fehler #276
+- **Feature-Freeze ab 2026.12-beta2** (entschieden 05.12.2026). beta2 enthält
+  die Fehlerkorrektur #277 (#278) und die Ladedrossel nach höchster Zellspannung (Schutz vor BMS-Überspannung). Der Fehler #276
   (Ladefenster endet an einer Mini-Spitze) folgt als Fehlerkorrektur. Ab beta2
   nur noch Fehlerkorrekturen bis zur stabilen Version.
 - **Preisquellen:** Tibber, Preisentitäten (seit 2026.12-beta1 auch das
@@ -75,7 +75,7 @@ erledigen, **P2** bald danach, **P3** Pflege und Komfort.
 
 | # | Lücke | Nachweis | Vorschlag |
 |---|---|---|---|
-| 0.1 | Offene Abnahmen aus #85 | #85 ist die maßgebliche Checkliste. Stand 05.12.: #151 offen, #155 erledigt, #222 wartet auf den Live-Nachweis, dazu die Fehler #276 und #277 vor dem Feature-Freeze. Stand 11.11.: #151 (SMA-Hardware und Ausfallverhalten), #155 (Schattenplaner gegen echten Verlauf), Mehrtagesbetrieb, getrennter Huawei-Nachweis, Restore. Dazu #222 (geplantes Netzladen darf nicht am Standby des STP SE bei 0 % scheitern), in #85 als Freigabeprüfung geführt | Bleiben in #85; stabile Version erst nach allen Haken dort, #222 eingeschlossen. Soll ein Punkt stattdessen als bekannte Grenze gelten, wird das zuerst in #85 mit geänderter Abnahme und eingeschränktem Unterstützungsumfang (0.3) festgehalten. Huawei ggf. ausdrücklich als „experimentell“ aus dem Stabilitätsversprechen ausnehmen (README nennt es schon so). |
+| 0.1 | Offene Abnahmen aus #85 | #85 ist die maßgebliche Checkliste. Stand 05.12.: #151 offen, #155 erledigt, #222 wartet auf den Live-Nachweis, #277 ist mit #278 in 2026.12-beta2, #276 folgt danach als Fehlerkorrektur. Stand 11.11.: #151 (SMA-Hardware und Ausfallverhalten), #155 (Schattenplaner gegen echten Verlauf), Mehrtagesbetrieb, getrennter Huawei-Nachweis, Restore. Dazu #222 (geplantes Netzladen darf nicht am Standby des STP SE bei 0 % scheitern), in #85 als Freigabeprüfung geführt | Bleiben in #85; stabile Version erst nach allen Haken dort, #222 eingeschlossen. Soll ein Punkt stattdessen als bekannte Grenze gelten, wird das zuerst in #85 mit geänderter Abnahme und eingeschränktem Unterstützungsumfang (0.3) festgehalten. Huawei ggf. ausdrücklich als „experimentell“ aus dem Stabilitätsversprechen ausnehmen (README nennt es schon so). |
 | 0.2 | Kein Feature-Freeze vor Stabil | beta3 bis beta8 in vier Tagen, darin neue Funktionen (#219, #223, #225, #227) und ein Schreibstillstand-Fix (#229) | Release-Candidate-Phase einführen: ab einem festgelegten Beta-Tag nur noch Fehlerkorrekturen, Mindestlaufzeit z. B. 14 Tage auf mindestens einer echten Anlage ohne neuen Critical/Important-Befund. Regel in `docs/development.md` aufnehmen. Der Versionsvertrag in `tools/build_package.py` erlaubt nur `-betaN` und `.N`; entweder die RC-Phase im Beta-Schema führen oder `-rcN` dort, in `test_package.py` und im Release-Workflow (Prerelease-Kennzeichen) ergänzen. |
 | 0.3 | Stabilitätsversprechen ungeklärt | README und CHANGELOG sagen „bleibt Beta“ | Vor `.0` festlegen, was „stabil“ heißt: welche Backends/Profile unterstützt sind (SMA STP SE) und welche Preisquellen (Tibber, Preisentitäten einschließlich EPEX Spot, feste Zeitfenster), was experimentell bleibt (Huawei, SBS, Sunny Island, Ehrgeiziges Vorladen, Peak-Rangfolge steuernd) und wie Breaking Changes angekündigt werden. In README als Abschnitt „Unterstützungsumfang“. |
 

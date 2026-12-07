@@ -3,7 +3,11 @@
 from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from custom_components.opti_akku.device import PendingCommandError, StaleCommandError
+from custom_components.opti_akku.device import (
+    PV_SURPLUS_ONLY,
+    PendingCommandError,
+    StaleCommandError,
+)
 from custom_components.opti_akku.huawei_control import (
     HuaweiController,
     HuaweiControlError,
@@ -402,6 +406,51 @@ async def test_surplus_setting(hass, enabled):
     c, _, _ = make_controller(hass, grid_surplus=enabled)
     await c.apply(AUTO, PARAMS, lambda: True)
     assert hass.states.get(CONTROLS["grid_charge"]).state == ("on" if enabled else "off")
+
+
+@pytest.mark.parametrize("mode", [AUTO, DYNAMIC, ONLY_CHARGE])
+async def test_surplus_setting_stays_off_for_pv_surplus_only(hass, mode):
+    """#283: 'Laden nur aus PV-Überschuss' never enables grid charging in MSC."""
+    c, calls, _ = make_controller(hass, grid_surplus=True)
+    await c.apply(mode, {**PARAMS, PV_SURPLUS_ONLY: 1.0}, lambda: True)
+    assert hass.states.get(CONTROLS["grid_charge"]).state == "off"
+    assert "cutoff_soc" not in c._targets(mode, {**PARAMS, PV_SURPLUS_ONLY: 1.0})
+    assert not any(
+        call == ("switch", "turn_on", {"entity_id": CONTROLS["grid_charge"]}) for call in calls
+    )
+
+
+async def test_pv_surplus_only_switches_running_grid_charge_off(hass):
+    """#283: a steady Dynamic with grid charge on turns it off for a PV-only decision."""
+    c, _, _ = make_controller(hass, grid_surplus=True)
+    await c.apply(DYNAMIC, PARAMS, lambda: True)
+    assert hass.states.get(CONTROLS["grid_charge"]).state == "on"
+    await c.apply(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0}, lambda: True)
+    assert hass.states.get(CONTROLS["grid_charge"]).state == "off"
+    assert hass.states.get(CONTROLS["mode"]).state == MSC
+    await c.apply(DYNAMIC, PARAMS, lambda: True)
+    assert hass.states.get(CONTROLS["grid_charge"]).state == "on"
+
+
+async def test_pv_surplus_only_during_phased_dynamic_never_enables_grid(hass):
+    """#283: a PV-only decision in a phased Dynamic transaction drops the grid step."""
+    c, _, handler = make_controller(hass, grid_surplus=True)
+
+    async def delayed(call):
+        if call.data.get("entity_id") != CONTROLS["discharge_limit"]:
+            await handler(call)
+
+    hass.services.async_register("number", "set_value", delayed)
+    with pytest.raises(PendingCommandError):
+        await c.apply(DYNAMIC, PARAMS, lambda: True)
+    assert ("grid_charge", "on") in c._steps
+    hass.services.async_register("number", "set_value", handler)
+    hass.states.async_set(
+        CONTROLS["discharge_limit"], 0, hass.states.get(CONTROLS["discharge_limit"]).attributes
+    )
+    await c.apply(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0}, lambda: True)
+    assert hass.states.get(CONTROLS["grid_charge"]).state == "off"
+    assert c.last_mode == DYNAMIC
 
 
 async def test_cleanup_attempts_remaining_restrictions(hass):

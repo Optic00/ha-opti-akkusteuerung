@@ -18,7 +18,7 @@ from typing import Any
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from .device import DeviceError, StaleCommandError, PendingCommandError
+from .device import PV_SURPLUS_ONLY, DeviceError, StaleCommandError, PendingCommandError
 from .sma import (
     AUTO,
     DYNAMIC,
@@ -309,11 +309,21 @@ class HuaweiController:
                 "grid_limit", min(charge, self._number(self._state("grid_limit").attributes["max"]))
             ),
         }
-        if mode in CHARGING or (
-            self.device.grid_charge_for_surplus and mode in (AUTO, DYNAMIC, ONLY_CHARGE)
-        ):
+        if mode in CHARGING or self._surplus_grid_charge(mode, parameters):
             targets["cutoff_soc"] = self._target("cutoff_soc", param("max_soc"))
         return targets
+
+    def _surplus_grid_charge(self, mode: str, parameters: Mapping[str, float]) -> bool:
+        """Grid charging in self-consumption for further AC generators.
+
+        Huawei cannot tell surplus of a further AC generator from grid power,
+        so a decision that only charges from PV surplus keeps it off (#283).
+        """
+        return (
+            self.device.grid_charge_for_surplus
+            and mode in (AUTO, DYNAMIC, ONLY_CHARGE)
+            and not self._number(parameters.get(PV_SURPLUS_ONLY, 0.0)) > 0
+        )
 
     async def _pause(self, current: Callable[[], bool]) -> None:
         # Try every restriction even when another fails. Never restore positive
@@ -419,11 +429,8 @@ class HuaweiController:
                 ("grid_charge", "on"),
             ]
         else:
-            grid = (
-                "on"
-                if self.device.grid_charge_for_surplus and mode in (AUTO, DYNAMIC, ONLY_CHARGE)
-                else "off"
-            )
+            # _targets carries the cutoff exactly when grid charging is allowed.
+            grid = "on" if "cutoff_soc" in targets else "off"
             steps += [("mode", MSC), ("excess_pv", "charge")]
             if grid == "on":
                 steps.append(("cutoff_soc", targets["cutoff_soc"]))
@@ -550,7 +557,13 @@ class HuaweiController:
                 self.validate()
                 targets = self._targets(mode, parameters)
                 signature = (mode, *sorted(targets.items()))
-                if self._steps and mode == self._signature[0] and signature != self._signature:
+                if (
+                    self._steps
+                    and mode == self._signature[0]
+                    and signature != self._signature
+                    # Grid charging on/off changes the plan, not only a limit.
+                    and targets.keys() == dict(self._signature[1:]).keys()
+                ):
                     self._tighten_pending(targets)
                 elif self._steps and signature != self._signature:
                     if not await self._cleanup():

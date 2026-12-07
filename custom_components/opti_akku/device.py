@@ -10,6 +10,13 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 
+# Command parameter set to 1.0 when the decision only charges from PV surplus
+# (no minimum charge power from the grid). Backends whose charge modes could
+# otherwise pull grid power, such as Huawei grid charging in self-consumption,
+# must keep that path closed (#283). Absent or 0.0: no such restriction.
+PV_SURPLUS_ONLY = "pv_surplus_only"
+
+
 class DeviceError(RuntimeError):
     """A device transaction cannot safely be completed."""
 

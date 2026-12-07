@@ -4386,7 +4386,7 @@ async def test_pv_forecast_hours_feed_the_strategy_from_the_demand_solcast_sourc
 
 
 async def test_pv_forecast_hours_error_credits_no_pv(coordinator):
-    with patch("custom_components.opti_akku.coordinator.pv_forecast_hours",
+    with patch("custom_components.opti_akku.coordinator.pv_forecast_selection",
                side_effect=RuntimeError("boom")):
         data = await coordinator._async_update_data()
     assert data["states"]["sensor.opti_pv_forecast_hours"] == "error"
@@ -7162,3 +7162,198 @@ async def test_balancing_gate_knows_whether_a_forecast_is_configured(coordinator
     with patch.object(coordinator.engine, "evaluate", side_effect=spy):
         await coordinator._async_update_data()
     assert seen["flag"] == expected
+
+
+def _solcast_detail_today():
+    today = dt_util.now().date()
+    tz = dt_util.DEFAULT_TIME_ZONE
+    start = datetime(today.year, today.month, today.day, tzinfo=tz)
+    detail, cursor = [], start
+    while cursor.date() == today:
+        detail.append({"period_start": cursor.isoformat(), "pv_estimate": 1.0,
+                       "pv_estimate10": 1.0, "pv_estimate90": 1.0})
+        cursor = (cursor.astimezone(UTC) + timedelta(minutes=30)).astimezone(tz)
+    return detail
+
+
+@pytest.mark.parametrize("polled_after", ["unavailable", "stale"])
+async def test_demand_pv_forecast_going_stale_during_write_cancels_it(coordinator, hass, entry, polled_after):
+    # The PV credit may come from the demand profile's Solcast source alone.
+    # When its fetch time fails or turns old during the write, the command
+    # built on the fresh forecast is superseded (#264 review).
+    hass.states.async_set("sensor.solcast_demand", "12", {"detailedForecast": _solcast_detail_today()})
+    hass.states.async_set("sensor.solcast_polled", (dt_util.utcnow() - timedelta(hours=1)).isoformat())
+    hass.config_entries.async_update_entry(entry, options={
+        **entry.options,
+        "demand_forecast": {"enabled": True, "sources": {"pv_today": "sensor.solcast_demand"}},
+        "forecast_polled_source": "sensor.solcast_polled"})
+    # A charging command; a pause never rests on the forecast.
+    from custom_components.opti_akku.engine import Evaluation
+
+    coordinator.settings["input_boolean.akku_opti_automatik"] = True
+    charging = Evaluation({"sensor.opti_soc": "60", "sensor.opti_house_consumption_w": "800",
+                           "sensor.opti_battery_capacity_kwh": "12.8", "sensor.opti_battery_power_w": "0",
+                           "sensor.opti_battery_temp": "22", "sensor.opti_charge_power_w": "2000"},
+                          {}, "Akku nur Laden", "PV laden", {}, decision_id="pv_charge")
+    with patch.object(coordinator.engine, "evaluate", return_value=charging):
+        mode = await _confirm_first_command(
+            coordinator, hass, entry, {"cell_spread": "sensor.cs"}, {"sensor.cs": ("0.010", "V")}
+        )
+    revision = coordinator._revision
+
+    async def change():
+        value = ("unavailable" if polled_after == "unavailable"
+                 else (dt_util.utcnow() - timedelta(hours=13)).isoformat())
+        hass.states.async_set("sensor.solcast_polled", value)
+
+    with patch.object(coordinator.engine, "evaluate", return_value=charging):
+        observed, _data = await _observe_renewal(coordinator, change)
+    await _release_renewal_test(coordinator)
+    assert mode == "Akku nur Laden"
+    assert observed == [("mode", mode), True, False]
+    if polled_after == "unavailable":
+        assert coordinator._revision > revision
+
+
+def _charging_evaluation(decision_id="pv_charge", mode="Akku nur Laden"):
+    from custom_components.opti_akku.engine import Evaluation
+
+    return Evaluation({"sensor.opti_soc": "60", "sensor.opti_house_consumption_w": "800",
+                       "sensor.opti_battery_capacity_kwh": "12.8", "sensor.opti_battery_power_w": "0",
+                       "sensor.opti_battery_temp": "22", "sensor.opti_charge_power_w": "2000"},
+                      {}, mode, "Test", {}, decision_id=decision_id)
+
+
+@pytest.mark.parametrize("stale", [False, True])
+async def test_ambitious_hourly_forecast_going_stale_supersedes_its_command(coordinator, hass, entry, stale):
+    # The ambitious precharge may plan on Solcast's detailedHourly alone; the
+    # write guard re-checks that time series, not the half-hour P10 path.
+    from custom_components.opti_akku import ambitious_precharge
+
+    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+    hourly = [{"period_start": (start + timedelta(hours=i)).isoformat(), "pv_estimate10": 0.5,
+               "pv_estimate": 1.0} for i in range(48)]
+    hass.states.async_set("sensor.solcast_demand", "8", {"detailedHourly": hourly})
+    hass.states.async_set("sensor.solcast_polled", (dt_util.utcnow() - timedelta(hours=1)).isoformat())
+    hass.config_entries.async_update_entry(entry, options={
+        **entry.options,
+        "demand_forecast": {"enabled": True, "sources": {"pv_today": "sensor.solcast_demand"}},
+        "forecast_polled_source": "sensor.solcast_polled",
+        "ambitious_precharge": {"enabled": True, "risk_accepted": True, "quantile": "p50",
+                                "min_gain_ct": 2.0}})
+    coordinator.settings["input_boolean.akku_opti_automatik"] = True
+    coordinator.settings["input_boolean.opti_prognose_netzladen"] = True
+    charging = _charging_evaluation(ambitious_precharge.DECISION)
+    with patch.object(coordinator.engine, "evaluate", return_value=charging):
+        mode = await _confirm_first_command(
+            coordinator, hass, entry, {"cell_spread": "sensor.cs"}, {"sensor.cs": ("0.010", "V")}
+        )
+    assert coordinator._ambitious_pv_index == 1
+
+    async def change():
+        if stale:
+            hass.states.async_set("sensor.solcast_polled",
+                                  (dt_util.utcnow() - timedelta(hours=13)).isoformat())
+
+    with patch.object(coordinator.engine, "evaluate", return_value=charging):
+        observed, _data = await _observe_renewal(coordinator, change)
+    await _release_renewal_test(coordinator)
+    assert mode == "Akku nur Laden"
+    assert observed == [("mode", mode), True, not stale]
+
+
+def _halfhour_rows(first, count, start):
+    return [{"period_start": (start + timedelta(minutes=30 * i)).isoformat(), "pv_estimate10": 1.0,
+             "pv_estimate": 1.0} for i in range(first, first + count)]
+
+
+@pytest.mark.parametrize("shared_today", [False, True])
+async def test_switch_to_another_pv_source_during_write_supersedes_it(coordinator, hass, entry, shared_today):
+    # The strategy used the demand profile's longer P10 series. When it fails
+    # mid-write, the shorter main forecast is "ready" too, but the command was
+    # not computed with it (#264 review R3/R4). With a shared today sensor only
+    # the pair index tells the two apart.
+    demand = ({"pv_today": "sensor.solcast_main", "pv_tomorrow": "sensor.solcast_demand"} if shared_today
+              else {"pv_today": "sensor.solcast_demand"})
+    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    hass.states.async_set("sensor.solcast_main", "3",
+                          {"detailedForecast": _halfhour_rows(0, 6, start), "unit_of_measurement": "kWh"})
+    hass.states.async_set("sensor.solcast_demand", "12",
+                          {"detailedForecast": _halfhour_rows(6 if shared_today else 0, 90, start)})
+    hass.config_entries.async_update_entry(entry, options={
+        **entry.options, "demand_forecast": {"enabled": True, "sources": demand}})
+    coordinator.settings["input_boolean.akku_opti_automatik"] = True
+    charging = _charging_evaluation()
+    with patch.object(coordinator.engine, "evaluate", return_value=charging):
+        mode = await _confirm_first_command(
+            coordinator, hass, entry, {"forecast_today": "sensor.solcast_main"}, {}
+        )
+    # The demand pair won (index 1), whatever the time of day.
+    assert coordinator._pv_pair(entry.options, demand, dt_util.utcnow()) == 1
+
+    async def change():
+        hass.states.async_set("sensor.solcast_demand", "unavailable")
+
+    with patch.object(coordinator.engine, "evaluate", return_value=charging):
+        observed, _data = await _observe_renewal(coordinator, change)
+    await _release_renewal_test(coordinator)
+    assert coordinator._pv_pair(entry.options, demand, dt_util.utcnow()) == 0
+    assert observed == [("mode", mode), True, False]
+
+
+async def test_pause_is_not_superseded_by_a_stale_pv_forecast(coordinator, hass, entry):
+    # A pause never rests on the PV forecast (#264 review R2).
+    hass.states.async_set("sensor.solcast_demand", "12", {"detailedForecast": _solcast_detail_today()})
+    hass.states.async_set("sensor.solcast_polled", (dt_util.utcnow() - timedelta(hours=1)).isoformat())
+    hass.config_entries.async_update_entry(entry, options={
+        **entry.options,
+        "demand_forecast": {"enabled": True, "sources": {"pv_today": "sensor.solcast_demand"}},
+        "forecast_polled_source": "sensor.solcast_polled"})
+    mode = await _confirm_first_command(
+        coordinator, hass, entry, {"cell_spread": "sensor.cs"}, {"sensor.cs": ("0.010", "V")}
+    )
+    assert mode == "Akku Pause"
+
+    async def change():
+        hass.states.async_set("sensor.solcast_polled", (dt_util.utcnow() - timedelta(hours=13)).isoformat())
+
+    observed, _data = await _observe_renewal(coordinator, change)
+    await _release_renewal_test(coordinator)
+    assert observed == [("mode", mode), True, True]
+
+
+async def test_attribute_only_update_of_fetch_time_is_no_new_information(coordinator, hass, entry):
+    polled = (dt_util.utcnow() - timedelta(hours=1)).isoformat()
+    hass.states.async_set("sensor.solcast_polled", polled)
+    hass.config_entries.async_update_entry(entry, options={
+        **entry.options, "sources": {"cell_spread": "sensor.cs"},
+        "forecast_polled_source": "sensor.solcast_polled"})
+    hass.states.async_set("sensor.cs", "0.010", {"unit_of_measurement": "V"})
+    coordinator.async_listen_sources()
+    try:
+        revision, soft = coordinator._revision, coordinator._soft_revision
+        hass.states.async_set("sensor.solcast_polled", polled, {"friendly_name": "neu"})
+        await hass.async_block_till_done()
+        assert (coordinator._revision, coordinator._soft_revision) == (revision, soft)
+        hass.states.async_set("sensor.solcast_polled", dt_util.utcnow().isoformat(), {"friendly_name": "neu"})
+        await hass.async_block_till_done()
+        assert (coordinator._revision, coordinator._soft_revision) == (revision, soft + 1)
+        hass.states.async_set("sensor.solcast_polled", "unavailable")
+        await hass.async_block_till_done()
+        assert coordinator._revision == revision + 1
+    finally:
+        await _release_renewal_test(coordinator)
+
+
+async def test_pv_guard_fails_closed(coordinator, entry):
+    from types import SimpleNamespace
+
+    from custom_components.opti_akku import ambitious_precharge
+
+    now = dt_util.utcnow()
+    ambitious = SimpleNamespace(decision_id=ambitious_precharge.DECISION, attributes={})
+    # The option went away or no source pair was recorded: not current.
+    assert not coordinator._pv_inputs_still_ready(ambitious, dict(entry.options), {}, now, None, 0)
+    with patch("custom_components.opti_akku.coordinator.pv_forecast_pair", side_effect=RuntimeError):
+        other = SimpleNamespace(decision_id="other", attributes={})
+        assert not coordinator._pv_inputs_still_ready(other, dict(entry.options), {}, now, 0, None)

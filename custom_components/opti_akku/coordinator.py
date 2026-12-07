@@ -67,7 +67,7 @@ from .sources import build_inputs, finite
 from .plant import plant_entity_ids, plant_semantic_fingerprint
 from .load_profile import LoadProfile
 from .clipping import clipping_forecast
-from .source_quality import DEFAULT_FORECAST_MAX_AGE
+from .source_quality import DEFAULT_FORECAST_MAX_AGE, forecast_poll_states, forecast_polled_at
 from .negative_price_hold import NegativePriceHoldShadow, negative_price_hold_check
 from .peak_rank import HOLD_DECISION as PEAK_RANK_HOLD_DECISION
 from .peak_rank import PeakRankShadow, apply_peak_rank_hold, peak_rank_check
@@ -80,7 +80,7 @@ from .refill_comparison import RefillReserveComparison, refill_reserve_check
 from .evcc_comparison import FETCH_INTERVAL as EVCC_FETCH_INTERVAL, EvccComparison, derive_plan, evcc_check, fetch_evopt, suggestion_status
 from .demand_comparison import build_strategy_comparison, remaining_day_profile
 from .peak_load import peak_load_profile
-from .precharge_pv import ENTITY as PV_FORECAST_HOURS, pv_forecast_hours
+from .precharge_pv import ENTITY as PV_FORECAST_HOURS, pv_forecast_pair, pv_forecast_selection
 from .ev_preparation import EVPreparation, apply_preparation, command_signals
 from .observation import SourceObservation
 from .recovery import RecoveryState
@@ -341,6 +341,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._standby_reserve_latched = False
         # Memory only: a running ambitious precharge charges up to its target.
         self._ambitious_charging = False
+        # Pair index of the PV time series the last ambitious plan used (#264 review).
+        self._ambitious_pv_index: int | None = None
         self._planner = PlannerShadow()
         self._battery_model = BatteryModel.default()
         self._planner_history = ForecastHistory()
@@ -715,7 +717,11 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def async_listen_sources(self) -> None:
-        ids = list(dict.fromkeys([*filter(None, self.entry.options.get("sources", {}).values()), *plant_entity_ids(self.entry.options), *self.entry.data.get("huawei_sources", {}).values()]))
+        polled_source = self.entry.options.get("forecast_polled_source")
+        polled_source = polled_source if isinstance(polled_source, str) and polled_source else None
+        ids = list(dict.fromkeys([*filter(None, self.entry.options.get("sources", {}).values()), *plant_entity_ids(self.entry.options), *self.entry.data.get("huawei_sources", {}).values(),
+                                  # A failing fetch-time entity makes the forecast stale (#264 review).
+                                  *filter(None, (polled_source,))]))
         if not ids:
             return
 
@@ -726,6 +732,20 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             sources = self.entry.options.get("sources", {})
             keys = [key for key, entity_id in sources.items() if entity_id == event.data["entity_id"]]
             new_state = event.data.get("new_state")
+            if not keys and event.data["entity_id"] == polled_source:
+                # A new valid fetch time is information; an unusable one
+                # invalidates the forecast and any running write at once.
+                # An attribute-only update keeps the fetch time: no change.
+                polled_at = forecast_polled_at(new_state)
+                if polled_at is not None and polled_at == forecast_polled_at(event.data.get("old_state")):
+                    return
+                if polled_at is not None:
+                    self._soft_revision += 1
+                else:
+                    self._revision += 1
+                self.entry.async_create_background_task(self.hass, self.async_request_refresh(),
+                                                       "Opti source refresh")
+                return
             # A live power meter (or cell-voltage reading) may report every
             # second. Such observations queue reevaluation without cancelling
             # every multi-second write. Valid forecast, price series and cell
@@ -761,7 +781,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             unsubscribe()
 
     def _add_sun(self, states: dict, attrs: dict, now: datetime) -> None:
-        state = self.hass.states.get("sun.sun")
+        state = self._ha_states.get("sun.sun")
         if state is not None:
             states["sun.sun"] = state.state
             attrs["sun.sun"] = dict(state.attributes)
@@ -1035,6 +1055,11 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             data.update(self._journal_status())
         return data
 
+    @property
+    def _ha_states(self) -> Any:
+        """HA states; forecast entities age with the optional fetch-time entity (#264)."""
+        return forecast_poll_states(self.hass.states, self.entry.options, dt_util.utcnow)
+
     @contextmanager
     def _auxiliary_guard(self, name: str):
         """Log a failing auxiliary step once per incident and continue."""
@@ -1224,7 +1249,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             input_options["price_provider"] = "entities"
             input_options["sources"] = {k: v for k, v in input_options.get("sources", {}).items()
                                         if not k.startswith(("price_", "forecast_"))}
-        states, attributes, source_errors = build_inputs(self._measurements, input_options, self.hass.states, now,
+        states, attributes, source_errors = build_inputs(self._measurements, input_options, self._ha_states, now,
                                                          price_snapshot=self._current_price_snapshot())
         score_opt_in = captured_options.get("demand_forecast", {}).get("house_includes_ev") is True
         score_load_error = None
@@ -1241,7 +1266,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             value, score_load_error = profile_house_value(
                 {"online": self._online, "states": states, "source_errors": source_errors},
-                captured_options, self.hass.states, now,
+                captured_options, self._ha_states, now,
                 house_key="sensor.opti_base_load_raw_w" if nonlegacy else "sensor.opti_house_consumption_w",
                 excluded_ev_sources=captured_options.get("excluded_load_sources", ()) if nonlegacy else (),
             )
@@ -1294,7 +1319,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not isinstance(demand_sources, dict):
             demand_sources = {}
         comparison_states = {
-            entity_id: self.hass.states.get(entity_id)
+            entity_id: self._ha_states.get(entity_id)
             for entity_id in demand_sources.values()
             if isinstance(entity_id, str)
         }
@@ -1314,7 +1339,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 demand_input,
                 self.settings,
                 captured_options,
-                self.hass.states,
+                self._ha_states,
                 dt_util.DEFAULT_TIME_ZONE,
                 self._load_source_fingerprint,
                 model=self._battery_model,
@@ -1363,7 +1388,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._demand_forecast, now,
                 {"online": self._online, "states": states, "source_errors": source_errors,
                  "demand_forecast": demand_report},
-                self.settings, captured_options, self.hass.states,
+                self.settings, captured_options, self._ha_states,
                 dt_util.DEFAULT_TIME_ZONE, self._load_source_fingerprint)
         except Exception:
             _LOGGER.exception("Peak load profile unavailable; using configured load")
@@ -1374,14 +1399,16 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Without a usable forecast the strategy credits no PV, as before.
         try:
             sources = captured_options.get("sources", {})
-            pv_state, pv_attributes = pv_forecast_hours(
-                self.hass.states,
+            # One evaluation for values and pair: the write guard re-checks
+            # exactly the pair the strategy used (#264 review).
+            pv_state, pv_attributes, pv_pair = pv_forecast_selection(
+                self._ha_states,
                 ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
                  (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))),
                 now, max_age=captured_options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
         except Exception as err:  # A missing PV credit is the old, safe behaviour.
             _LOGGER.debug("PV forecast hours unavailable: %s", type(err).__name__)
-            pv_state, pv_attributes = "error", {"status": "error", "halfhours": {}}
+            pv_state, pv_attributes, pv_pair = "error", {"status": "error", "halfhours": {}}, None
         states[PV_FORECAST_HOURS] = pv_state
         attributes[PV_FORECAST_HOURS] = pv_attributes
         # Observation only: the strategy never reads this estimate. A daily-total
@@ -1392,7 +1419,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             for forecast_entity in candidates:
                 clipping_value, clipping_attributes = clipping_forecast(
-                    self.hass.states.get(forecast_entity) if forecast_entity else None,
+                    self._ha_states.get(forecast_entity) if forecast_entity else None,
                     self.settings.get("input_number.akkusteuerung_wr_ac_ueberschuss_grenze"),
                     now, dt_util.DEFAULT_TIME_ZONE,
                     soc=states.get("sensor.opti_soc"),
@@ -1409,10 +1436,10 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         attributes["sensor.opti_clipping_forecast_kwh"] = {"source": forecast_entity, **clipping_attributes}
         ev_cfg = captured_options.get("ev_preparation", {})
         ev_signals = command_signals(
-            ev_cfg, self.hass.states, now, dt_util.DEFAULT_TIME_ZONE
+            ev_cfg, self._ha_states, now, dt_util.DEFAULT_TIME_ZONE
         )
         ev_preparation = self._ev_preparation.update(
-            ev_cfg, self.hass.states, now, states, finite(self.settings.get("input_number.maxsoc")),
+            ev_cfg, self._ha_states, now, states, finite(self.settings.get("input_number.maxsoc")),
             self.strategy_enabled and self.manual_mode is None and self._online
             and self.settings.get("input_boolean.akku_opti_automatik") is True,
             can_prepare=not source_errors and states.get("sun.sun") == "above_horizon",
@@ -1626,7 +1653,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     checked_at = dt_util.utcnow()
                     if ev_cfg.get("enabled") is True and command_signals(
                         ev_cfg,
-                        self.hass.states,
+                        self._ha_states,
                         checked_at,
                         dt_util.DEFAULT_TIME_ZONE,
                     ) != ev_signals:
@@ -1634,7 +1661,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     fresh_states, fresh_attributes, fresh_errors = build_inputs(
                         self._measurements,
                         input_options,
-                        self.hass.states,
+                        self._ha_states,
                         checked_at,
                         price_snapshot=self._current_price_snapshot(),
                     )
@@ -1676,6 +1703,15 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # are filled anyway and must not supersede them.
                     if (mode not in ("Akku Pause", "Akku nur Entladen")
                             and cell_voltage_throttle.stricter(fresh_limit, params)):
+                        return False
+                    # A PV forecast (also one only configured for the demand
+                    # profile) that went stale during the write supersedes a
+                    # command that may rest on it (#264 review). Pause and
+                    # discharge-only never charge on a PV forecast.
+                    if mode not in ("Akku Pause", "Akku nur Entladen") and not self._pv_inputs_still_ready(
+                            result, captured_options, demand_sources, checked_at,
+                            pv_pair,
+                            self._ambitious_pv_index):
                         return False
                     previously_valid = {key for key in source_keys if key not in source_errors}
                     return not (previously_valid & fresh_errors.keys())
@@ -2143,7 +2179,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             forecast_entity, pv_slots = None, []
             max_age = options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE)
             for candidate in forecast_entities:
-                if candidate and (pv_slots := pv_intervals(self.hass.states, {"pv_today": candidate}, now,
+                if candidate and (pv_slots := pv_intervals(self._ha_states, {"pv_today": candidate}, now,
                                                            max_age=max_age)):
                     forecast_entity = candidate
                     break
@@ -2200,8 +2236,62 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             battery_model=self._battery_model,
         )
 
+    def _ambitious_pv_pairs(self, options, demand_sources):
+        sources = options.get("sources", {})
+        return [[self._ha_states.get(entity) for entity in (today, tomorrow) if entity]
+                for today, tomorrow in (
+                    (sources.get("forecast_today"), sources.get("forecast_tomorrow")),
+                    (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow")))]
+
+    def _ambitious_pv_timeline(self, options, demand_sources, now, quantile, sun_attributes):
+        """The ambitious precharge's PV time series and the index of the source pair it came from.
+
+        ``pv_timeline`` takes the first ready pair, so the index is the first
+        pair that is ready on its own; the write guard re-checks that pair.
+        """
+        pairs = self._ambitious_pv_pairs(options, demand_sources)
+        kwargs = {"max_age": options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE), "quantile": quantile,
+                  "daylight": (sun_attributes.get("next_rising"), sun_attributes.get("next_setting"))}
+        status, hours = ambitious_precharge.pv_timeline(pairs, now, **kwargs)
+        index = None
+        if status == "ready":
+            index = next((i for i, pair in enumerate(pairs)
+                          if pair and ambitious_precharge.pv_timeline([pair], now, **kwargs)[0] == "ready"), None)
+        return status, hours, index
+
+    def _pv_pair(self, options, demand_sources, now) -> int | None:
+        """Index of the source pair behind ``sensor.opti_pv_forecast_hours``, as in the cycle."""
+        sources = options.get("sources", {})
+        return pv_forecast_pair(
+            self._ha_states,
+            ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
+             (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))),
+            now, max_age=options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
+
+    def _pv_inputs_still_ready(self, result, options, demand_sources, now, pv_pair, ambitious_index) -> bool:
+        """Whether the PV forecast the command rests on is still the same usable one (#264 review).
+
+        An ambitious precharge command rests on its own time series only;
+        every other charging command on the P10 half hours. A switch to
+        another source counts as changed: the decision used the old one.
+        """
+        try:
+            if getattr(result, "decision_id", None) == ambitious_precharge.DECISION:
+                cfg = ambitious_precharge.option_config(options)
+                if cfg is None or ambitious_index is None:
+                    return False
+                status, _, index = self._ambitious_pv_timeline(
+                    options, demand_sources, now, cfg["quantile"], result.attributes.get("sun.sun") or {})
+                return status == "ready" and index == ambitious_index
+            if pv_pair is None:
+                return True
+            return self._pv_pair(options, demand_sources, now) == pv_pair
+        except Exception:  # noqa: BLE001 - unreadable now means not current
+            return False
+
     def _apply_ambitious_precharge(self, result, now, states, options, demand_sources):
         """Optional night grid charge for the whole coming day (#222); fail closed."""
+        self._ambitious_pv_index = None
         cfg = ambitious_precharge.option_config(options)
         if cfg is None:
             self._ambitious_charging = False
@@ -2211,15 +2301,9 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if settings.get("input_boolean.opti_prognose_netzladen") is not True:
                 self._ambitious_charging = False
                 return result, {"status": "grid_charging_off", "controls_battery": False}
-            sources = options.get("sources", {})
             sun_attributes = result.attributes.get("sun.sun") or {}
-            pv_status, pv_hours = ambitious_precharge.pv_timeline(
-                [[self.hass.states.get(entity) for entity in (today, tomorrow) if entity]
-                 for today, tomorrow in (
-                     (sources.get("forecast_today"), sources.get("forecast_tomorrow")),
-                     (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow")))],
-                now, max_age=options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE), quantile=cfg["quantile"],
-                daylight=(sun_attributes.get("next_rising"), sun_attributes.get("next_setting")))
+            pv_status, pv_hours, self._ambitious_pv_index = self._ambitious_pv_timeline(
+                options, demand_sources, now, cfg["quantile"], sun_attributes)
             capacity = finite(states.get("sensor.opti_battery_capacity_kwh")) or 0.0
             curve = self._parse_charge_curve()
 
@@ -2402,7 +2486,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if url:
                     self._schedule_evcc_fetch(url)
                 if entity:
-                    state = self.hass.states.get(entity)
+                    state = self._ha_states.get(entity)
                     suggestion = suggestion_status(
                         state.attributes if state else None, state.state if state else None,
                         state.last_reported if state else None, now)
@@ -2481,7 +2565,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_status, pv_hourly, periods = "no_forecast", {}, []
             for today, tomorrow in ((sources.get("forecast_today"), sources.get("forecast_tomorrow")),
                                     (demand_sources.get("pv_today"), demand_sources.get("pv_tomorrow"))):
-                entities = [self.hass.states.get(entity) for entity in (today, tomorrow) if entity]
+                entities = [self._ha_states.get(entity) for entity in (today, tomorrow) if entity]
                 pv_status, pv_hourly = pv_forecast_hourly(
                     entities, now, max_age=options.get("forecast_max_age", DEFAULT_FORECAST_MAX_AGE))
                 if pv_status == "ready":
@@ -2635,7 +2719,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             probe = getattr(self.device, "last_probe_registers", {})
             data["source_observation"] = self._source_observation.update(
-                now, self._measurements, self.hass.states, options, self._online,
+                now, self._measurements, self._ha_states, options, self._online,
                 data["source_errors"], data["connection_status"], probe if isinstance(probe, dict) else {})
         except Exception as err:
             _LOGGER.debug("Source observation unavailable: %s", type(err).__name__)
@@ -2676,7 +2760,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._stopping or self._journal_jobs or self._shadow_snapshot.get("status") != "running":
             return None
         reference_id = self._shadow_snapshot.get("reference_entity", "")
-        reference = self.hass.states.get(reference_id) if reference_id else None
+        reference = self._ha_states.get(reference_id) if reference_id else None
         return self._start_journal_job(
             self._async_journal_record_job(self._journal_sample(data), dict(self.settings),
                                            reference.state if reference else None, now),

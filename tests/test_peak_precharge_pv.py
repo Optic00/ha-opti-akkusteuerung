@@ -381,3 +381,26 @@ def test_no_usable_forecast_is_no_forecast():
         assert pv_forecast_hours({"a": entity}, [("a", None)], NOW, max_age=3600) == (
             "no_forecast", {"status": "no_forecast", "quantile": "p10", "source": None, "halfhours": {}})
     assert pv_forecast_hours({}, [(None, None)], NOW, max_age=3600)[0] == "no_forecast"
+
+
+def test_pair_index_tells_pairs_with_a_shared_today_apart():
+    from custom_components.opti_akku.precharge_pv import pv_forecast_pair
+
+    today = solcast(HALF, [1, 1])
+    tomorrow = solcast(HALF + dt.timedelta(hours=1), [1, 1])
+    states = {"t": today, "m": tomorrow}
+    assert pv_forecast_pair(states, [("t", None), ("t", "m")], NOW, max_age=3600) == 1
+    assert pv_forecast_pair({"t": today}, [("t", None), ("t", "m")], NOW, max_age=3600) == 0
+    assert pv_forecast_pair({}, [("t", None)], NOW, max_age=3600) is None
+
+
+def test_selection_returns_values_and_pair_from_one_evaluation():
+    from custom_components.opti_akku.precharge_pv import pv_forecast_selection
+
+    today = solcast(HALF, [1, 1])
+    tomorrow = solcast(HALF + dt.timedelta(hours=1), [1, 1])
+    status, attrs, index = pv_forecast_selection({"t": today, "m": tomorrow}, [("t", None), ("t", "m")],
+                                                 NOW, max_age=3600)
+    assert (status, index) == ("ready", 1)
+    assert (status, attrs) == pv_forecast_hours({"t": today, "m": tomorrow}, [("t", None), ("t", "m")],
+                                                NOW, max_age=3600)

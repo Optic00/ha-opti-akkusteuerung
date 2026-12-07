@@ -8,6 +8,29 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ## [Unreleased]
 
+### Behoben
+
+- **Mini-Spitze beendet das Peak-Ladefenster nicht mehr (#276).** Eine Spitze
+  schließt das Vorladefenster nur noch, wenn sich Vorladen für sie gegen das bis
+  dahin erreichbare Tief lohnt. Am 02.12. lud Opti um 20:45 zu 52,2 ct, weil eine
+  knappe 21-Uhr-Spitze (54,6 ct) das Fenster beendete; das Nachttief um 03:00
+  (44,2 ct) blieb unsichtbar. Gilt auch für Laden bei negativen Preisen. Der
+  Rangschutz rechnet sein mögliches Nachladen nach derselben Regel.
+
+### Hinzugefügt
+
+- **Letzter Prognoseabruf als optionale Quelle (#264).** Unter **PV-Prognose**
+  lässt sich ein Zeitstempel des letzten erfolgreichen Abrufs zuordnen (etwa
+  Solcast „Zeitpunkt letzter API-Abruf“). Dann gelten Prognosen höchstens so frisch
+  wie dieser Abruf, auch wenn die Integration ihre Sensoren aus einem älteren Abruf
+  neu schreibt. Fehlt der Zeitstempel, ist er ungültig oder liegt er mehr als 60 s in der Zukunft,
+  gelten sie als veraltet, und ein laufender Ladebefehl wird verworfen. Ohne
+  Zuordnung ändert sich nichts.
+- **Schattenwert Nachladetal (#276).** Neue Attribute an der Peak-Reserve
+  (`nachlade_tal_*`, `tal_entladen_schatten`) zeigen, ob vor der nächsten
+  teureren Spitze ein Tal kommt, in dem der Akku wieder voll würde, und ob
+  Entladen statt Halten gespart hätte. Sie steuern nichts.
+
 ## [2026.12-beta2] - 2026-12-06
 
 ### Hinzugefügt

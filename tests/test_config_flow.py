@@ -1337,6 +1337,36 @@ async def test_ambitious_precharge_does_not_warn_with_a_pv_time_series(hass):
     assert result["type"] == "menu"
 
 
+async def test_ambitious_precharge_hint_uses_the_forecast_fetch_time(hass):
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    # The sensor was just rewritten, but the last fetch is 13 h old: at
+    # runtime the forecast is stale, so the dialog warns (#264 review).
+    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0) - timedelta(hours=12)
+    rows = [{"period_start": (start + timedelta(minutes=30 * i)).isoformat(), "pv_estimate10": 0.2,
+             "pv_estimate": 0.5} for i in range(96)]
+    hass.states.async_set("sensor.solcast_today", "3.1", {"detailedForecast": rows})
+    hass.states.async_set("sensor.solcast_polled", (dt_util.utcnow() - timedelta(hours=13)).isoformat())
+    entry = MockConfigEntry(domain="opti_akku", title="Test", data={"host": "127.0.0.1", "port": 502, "unit_id": 3},
+                            options={"single_inverter": True,
+                                     "sources": {"forecast_today": "sensor.solcast_today"},
+                                     "forecast_polled_source": "sensor.solcast_polled"})
+    entry.add_to_hass(hass)
+    enabled = {"enabled": True, "risk_accepted": True, "quantile": "p10", "min_gain_ct": 2}
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await configure_options(hass, result["flow_id"], {"next_step_id": "ambitious_precharge"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], enabled)
+    assert result["errors"] == {"base": "ambitious_precharge_no_pv_timeline"}
+    # With a recent fetch the same forecast is ready.
+    hass.states.async_set("sensor.solcast_polled", (dt_util.utcnow() - timedelta(hours=1)).isoformat())
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await configure_options(hass, result["flow_id"], {"next_step_id": "ambitious_precharge"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], enabled)
+    assert result["type"] == "menu"
+
+
 async def test_ambitious_precharge_pv_hint_never_breaks_the_dialog(hass):
     from unittest.mock import patch as mock_patch
 
@@ -2757,3 +2787,23 @@ async def test_charge_curve_selector_rejects_out_of_range_values(hass, item):
 def test_charge_curve_is_copied_to_shadow_entries():
     from custom_components.opti_akku.config_flow import SHADOW_COPY_OPTIONS
     assert "charge_curve" in SHADOW_COPY_OPTIONS
+
+
+async def test_forecast_fetch_time_source_is_validated_and_kept(hass):
+    """Optional last forecast fetch (#264): a timestamp or nothing."""
+    entry = MockConfigEntry(domain=DOMAIN, data=CONNECTION, options={"sources": {}, "single_inverter": True})
+    entry.add_to_hass(hass)
+    hass.states.async_set("sensor.polled_text", "gestern")
+    hass.states.async_set("sensor.polled", "2026-12-06T09:00:00+00:00", {"device_class": "timestamp"})
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "forecast"})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], form_values(result, {"forecast_polled_source": "sensor.polled_text"}))
+    assert result["errors"]["forecast_polled_source"] == "invalid_timestamp"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], form_values(result, {"forecast_polled_source": "sensor.polled"}))
+    assert not result.get("errors")
+    flow = hass.config_entries.options._progress[result["flow_id"]]
+    assert flow._draft["forecast_polled_source"] == "sensor.polled"
+    hass.config_entries.options.async_abort(result["flow_id"])

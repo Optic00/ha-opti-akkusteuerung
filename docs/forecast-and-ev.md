@@ -206,11 +206,14 @@ Hysterese noch nachts. Ein bereits aus einem gültigen Score stammendes „an“
 behält seine Herkunft auch über eine Score-Lücke. Das Attribut `an_quelle`
 (`score`, `score_fehlt` oder `winter`) zeigt, woher der Zustand stammt; ein
 Wechsel wird wie ein Zustandswechsel sofort gespeichert.
-Fällt der nächste Sonnenaufgang in die Monate November bis Februar, ist der
-Horizont unabhängig vom Score lang (Winter-Tor, #257): Im Winter lädt die PV den
-Akku nach Sonnenaufgang bis zur Abendspitze nicht verlässlich nach, obwohl der
-Score schon ab 30 % Tagesdeckung als gut gilt. Das Attribut `an_quelle` heißt
-dann `winter`. Ein solches „an“ zählt wie `score_fehlt` nicht als Vorzustand und
+Fällt der nächste Sonnenaufgang in die Monate November bis Februar und liegt
+der Sonnentag-Score bei höchstens 2 (oder fehlt er), ist der Horizont lang
+(Winter-Tor, #257): An schwachen Wintertagen lädt die PV den Akku nach
+Sonnenaufgang bis zur Abendspitze nicht verlässlich nach. Ab Score 3 gelten
+auch im Winter die normalen Score-Regeln (#289), denn dann leert der Tageszweig
+den Horizont nach Sonnenaufgang ohnehin. Vorher nachts bis `maxsoc`
+vorzuladen, verdrängte an sonnigen Wintertagen PV ins Netz. Das Attribut
+`an_quelle` heißt bei einem vom Tor erzwungenen „an“ `winter`. Ein solches „an“ zählt wie `score_fehlt` nicht als Vorzustand und
 hält nach Februar weder nachts noch in der Hysterese noch bei fehlender
 EV-Bereinigung. Tagsüber gilt weiter der
 Tageszweig: Bei gutem Heute-Score und mindestens 3 Stunden bis Sonnenuntergang

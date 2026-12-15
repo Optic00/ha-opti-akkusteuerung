@@ -10,6 +10,13 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **Winter-Tor lädt an sonnigen Wintertagen nicht mehr bis maxsoc vor (#289).**
+  Der lange Nachthorizont im Winter (#257) gilt nur noch bis Sonnentag-Score 2.
+  Ab Score 3 gelten auch im Winter die normalen Score-Regeln, wie im Tageszweig,
+  der den Horizont nach Sonnenaufgang dann ohnehin leert. Am 08.12. lud Opti
+  nachts bis 95 % aus dem Netz, tagsüber gingen 3,6 kWh PV ins Netz.
+  `binary_sensor.opti_peak_horizont_lang` nennt im Grund die Grenze.
+
 - **Mini-Spitze beendet das Peak-Ladefenster nicht mehr (#276).** Eine Spitze
   schließt das Vorladefenster nur noch, wenn sich Vorladen für sie gegen das bis
   dahin erreichbare Tief lohnt. Am 02.12. lud Opti um 20:45 zu 52,2 ct, weil eine

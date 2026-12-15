@@ -2439,3 +2439,44 @@ def test_peak_ladder_keeps_balancing_taper_while_pv_balancing_is_due():
     assert result.reason.startswith("Peak-Leiter L1")
     assert result.mode == "Akku Dynamisch"
     assert float(result.states[POWER]) == 200  # Balancing .02C wie im Watchdog-Zweig
+
+
+def test_winter_gate_on_from_missing_ev_adjustment_does_not_become_score_origin():
+    # #290, Codex R1: Score 3 (aus), kurz fehlende EV-Bereinigung mit Score 0
+    # aus der unbereinigten Last, dann wieder Score 3. Das "an" stammt nur aus
+    # dem Winter-Tor und darf nicht als echter Score-Vorzustand halten.
+    now = dt.datetime(2026, 12, 8, 3, 0, tzinfo=TZ)
+    attrs = _winter_attrs(now.replace(hour=8, minute=15))
+    engine = _ev_engine(now)
+    before = evaluate(engine, _ev_night_states(500, 3.6), attrs, now)
+    assert before.attributes[SUNNY]["load_source"] == "tagesmittel_24h"
+    assert (before.states[SUNNY], before.states[HORIZON]) == ("3", "off")
+    gap = evaluate(engine, _ev_night_states("unavailable", 3.6, raw_w=10000), attrs,
+                   now + dt.timedelta(seconds=15))
+    assert gap.attributes[SUNNY]["load_source"] == "raw_60min_ev_fallback"
+    assert (gap.states[SUNNY], gap.states[HORIZON]) == ("0", "on")
+    assert gap.attributes[HORIZON]["an_quelle"] == "winter"
+    after = evaluate(engine, _ev_night_states(500, 3.6), attrs, now + dt.timedelta(seconds=30))
+    assert (after.states[SUNNY], after.states[HORIZON]) == ("3", "off")
+
+
+def test_winter_score_gap_keeps_real_score_origin():
+    # #290, Codex R1: Eine Score-Luecke im Winter macht aus einem echten
+    # Score-"an" kein Winter-"an"; die Folge 1 -> fehlt -> 3 haelt nachts
+    # wie 1 -> 1 -> 3.
+    entity = "binary_sensor.opti_peak_horizont_lang"
+    now = dt.datetime(2026, 12, 8, 3, 0, tzinfo=TZ)
+    attrs = _winter_attrs(now.replace(hour=8, minute=15))
+    engine = StrategyEngine()
+    low = evaluate(engine, _night_horizon_states(700), attrs, now)
+    assert low.states[SUNNY] == "1"
+    assert (low.states[entity], low.attributes[entity]["an_quelle"]) == ("on", "score")
+    gap_states = _night_horizon_states(700)
+    gap_states["sensor.opti_forecast_today_kwh"] = "unavailable"
+    gap = evaluate(engine, gap_states, attrs, now + dt.timedelta(minutes=1))
+    assert gap.states[SUNNY] == "unavailable"
+    assert (gap.states[entity], gap.attributes[entity]["an_quelle"]) == ("on", "score")
+    back = evaluate(engine, _night_horizon_states(407), attrs, now + dt.timedelta(minutes=2))
+    assert back.states[SUNNY] == "3"
+    assert back.states[entity] == "on"
+    assert "Vorzustand an gehalten" in back.attributes[entity]["branch"]

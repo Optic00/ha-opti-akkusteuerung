@@ -210,9 +210,13 @@ Fällt der nächste Sonnenaufgang in die Monate November bis Februar und liegt
 der Sonnentag-Score bei höchstens 2 (oder fehlt er), ist der Horizont lang
 (Winter-Tor, #257): An schwachen Wintertagen lädt die PV den Akku nach
 Sonnenaufgang bis zur Abendspitze nicht verlässlich nach. Ab Score 3 gelten
-auch im Winter die normalen Score-Regeln (#289), denn dann leert der Tageszweig
-den Horizont nach Sonnenaufgang ohnehin. Vorher nachts bis `maxsoc`
-vorzuladen, verdrängte an sonnigen Wintertagen PV ins Netz. Das Attribut
+auch im Winter die normalen Score-Regeln (#289), dieselbe Grenze wie im
+Tageszweig. Vorher lud Opti nachts bis `maxsoc` vor und verdrängte an sonnigen
+Wintertagen PV ins Netz. Die beiden Scores messen nicht dasselbe: Nachts zählt
+die Tagesdeckung, tagsüber der erwartete Überschuss im Verhältnis zum noch
+freien Akku. Fällt der Tagesscore nach Sonnenaufgang unter 3, wird der Horizont
+wieder lang, und für den Abend wird erst tagsüber vorgeladen. Das ist ein
+bewusster Zielkonflikt mit #257. Das Attribut
 `an_quelle` heißt bei einem vom Tor erzwungenen „an“ `winter`. Ein solches „an“ zählt wie `score_fehlt` nicht als Vorzustand und
 hält nach Februar weder nachts noch in der Hysterese noch bei fehlender
 EV-Bereinigung. Tagsüber gilt weiter der

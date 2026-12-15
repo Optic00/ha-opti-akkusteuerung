@@ -2482,3 +2482,38 @@ def test_winter_score_gap_keeps_real_score_origin():
     assert back.states[SUNNY] == "3"
     assert back.states[entity] == "on"
     assert "Vorzustand an gehalten" in back.attributes[entity]["branch"]
+
+
+def test_winter_ev_fallback_without_prior_state_stays_winter_origin():
+    # #290, Sourcery: Ohne Vorzustand erwirbt ein Score <= 1 aus der
+    # unbereinigten Last keine echte Herkunft; nach der Rueckkehr auf Score 3
+    # haelt der Nachthalt (60-min-Nenner) das Winter-"an" nicht.
+    now = dt.datetime(2026, 12, 8, 3, 0, tzinfo=TZ)
+    attrs = _winter_attrs(now.replace(hour=8, minute=15))
+    engine = StrategyEngine()
+    gap = evaluate(engine, _ev_night_states("unavailable", 3.6, raw_w=10000), attrs, now)
+    assert gap.attributes[SUNNY]["load_source"] == "raw_60min_ev_fallback"
+    assert (gap.states[SUNNY], gap.states[HORIZON]) == ("0", "on")
+    assert gap.attributes[HORIZON]["an_quelle"] == "winter"
+    after = evaluate(engine, _ev_night_states(500, 3.6), attrs, now + dt.timedelta(seconds=30))
+    assert after.attributes[SUNNY]["load_source"] != "tagesmittel_24h"
+    assert (after.states[SUNNY], after.states[HORIZON]) == ("3", "off")
+
+
+def test_ev_fallback_after_winter_does_not_turn_winter_on_into_score_origin():
+    # #290, Sourcery: Nach dem Winter haelt der Nachtzweig ein Winter-"an"
+    # bei rohem Score <= 1; die Herkunft wird dabei score_fehlt, nicht score.
+    feb = dt.datetime(2027, 2, 28, 3, 0, tzinfo=TZ)
+    engine = StrategyEngine()
+    winter = evaluate(engine, _night_horizon_states(530), _winter_attrs(feb.replace(hour=6, minute=55)), feb)
+    assert (winter.states[HORIZON], winter.attributes[HORIZON]["an_quelle"]) == ("on", "winter")
+    march_attrs = _winter_attrs(dt.datetime(2027, 3, 1, 6, 53, tzinfo=TZ))
+    night = feb.replace(hour=23)
+    gap = evaluate(engine, _ev_night_states("unavailable", 2.5, raw_w=10000), march_attrs, night)
+    assert gap.attributes[SUNNY]["load_source"] == "raw_60min_ev_fallback"
+    assert float(gap.states[SUNNY]) <= 1
+    assert (gap.states[HORIZON], gap.attributes[HORIZON]["an_quelle"]) == ("on", "score_fehlt")
+    after = evaluate(engine, _ev_night_states(407, 2.5), march_attrs, night + dt.timedelta(seconds=30))
+    assert after.attributes[SUNNY]["load_source"] != "raw_60min_ev_fallback"
+    assert float(after.states[SUNNY]) >= 3
+    assert after.states[HORIZON] == "off"

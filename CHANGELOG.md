@@ -13,8 +13,9 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 - **Winter-Tor lädt an sonnigen Wintertagen nicht mehr bis maxsoc vor (#289).**
   Der lange Nachthorizont im Winter (#257) gilt nur noch bis Sonnentag-Score 2.
   Ab Score 3 gelten auch im Winter die normalen Score-Regeln, dieselbe Grenze
-  wie im Tageszweig. Fällt der Tagesscore nach Sonnenaufgang unter 3, wird der
-  Horizont wieder lang (bewusster Zielkonflikt mit #257). Am 08.12. lud Opti
+  wie im Tageszweig. Fällt der Tagesscore nach Sonnenaufgang unter 3, berücksichtigt
+  die Peak-Reserve wieder die Abendspitze desselben Tages (bewusster
+  Zielkonflikt mit #257). Am 08.12. lud Opti
   nachts bis 95 % aus dem Netz, tagsüber gingen 3,6 kWh PV ins Netz.
   `binary_sensor.opti_peak_horizont_lang` nennt im Grund die Grenze.
 

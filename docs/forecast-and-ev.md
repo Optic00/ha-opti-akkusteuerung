@@ -214,8 +214,9 @@ auch im Winter die normalen Score-Regeln (#289), dieselbe Grenze wie im
 Tageszweig. Vorher lud Opti nachts bis `maxsoc` vor und verdrängte an sonnigen
 Wintertagen PV ins Netz. Die beiden Scores messen nicht dasselbe: Nachts zählt
 die Tagesdeckung, tagsüber der erwartete Überschuss im Verhältnis zum noch
-freien Akku. Fällt der Tagesscore nach Sonnenaufgang unter 3, wird der Horizont
-wieder lang, und für den Abend wird erst tagsüber vorgeladen. Das ist ein
+freien Akku. Fällt der Tagesscore nach Sonnenaufgang unter 3, berücksichtigt die
+Peak-Reserve wieder die Abendspitze desselben Tages, und für den Abend wird erst
+tagsüber vorgeladen. Das ist ein
 bewusster Zielkonflikt mit #257. Das Attribut
 `an_quelle` heißt bei einem vom Tor erzwungenen „an“ `winter`. Ein solches „an“ zählt wie `score_fehlt` nicht als Vorzustand und
 hält nach Februar weder nachts noch in der Hysterese noch bei fehlender
@@ -243,8 +244,9 @@ Ohne Vorzustand gilt die Einstiegsregel. Bleibt der Abzug dauerhaft ungültig,
 etwa bei einer ausgefallenen Wallbox-Leistung, bleibt auch der Horizont auf
 seinem letzten Zustand; `score_load_error` im `reserve_plan` zeigt dann `ev_power`.
 Ausnahme im Winter: Das Winter-Tor hat Vorrang. Fällt der unbereinigte Score
-auf höchstens 2, ist der Horizont lang (`an_quelle` = `winter`), und steigt er
-wieder auf 3 oder mehr, gilt ein solches „an“ nicht als Vorzustand. Schwankt
+auf höchstens 2, ist der Horizont lang. Ein allein vom Tor erzwungenes „an“
+(`an_quelle` = `winter`) gilt nicht als Vorzustand, wenn der Score wieder auf 3
+oder mehr steigt; ein echtes Score-„an“ bleibt dagegen erhalten. Schwankt
 der Score bei dauerhaft ungültigem Abzug um diese Grenze, wechselt der
 Horizont deshalb mit.
 

@@ -263,8 +263,9 @@ template_blocks:
          (08.12.2026: 3,6 kWh Export). Die Scores sind nicht gleichwertig:
          nachts Tagesdeckung, tagsueber Ueberschuss je verbleibendem
          Akkubedarf. Faellt der Tagesscore nach Sonnenaufgang unter 3,
-         wird der Horizont wieder lang; Vorladen fuer den Abend ist dann
-         erst tagsueber moeglich (bewusster Zielkonflikt, #257). #}
+         beruecksichtigt die Peak-Reserve wieder die Abendspitze desselben
+         Tages; Vorladen fuer den Abend ist dann erst tagsueber moeglich
+         (bewusster Zielkonflikt, #257). #}
       {% set rising = state_attr('sun.sun', 'next_rising') %} {% set rise = (rising | as_datetime | as_local) if rising else none %} {% set score = states('sensor.opti_forecast_score_sonnentag') | float(none) %} {% set winter = rise is not none and rise.month in [11, 12, 1, 2] and (score is none or score <= 2) %} {% set war_an = this is defined and this.state == 'on' %} {% set alt = this.attributes if this is defined and this.attributes is mapping else {} %} {% set winter_vorher = war_an and alt.get('an_quelle') == 'winter' %} {% set an_echt = war_an and alt.get('an_quelle', 'score') not in ['score_fehlt', 'winter'] %} {% set hat_vorzustand = this is defined and this.state in ['on', 'off'] %} {% set nacht = is_state('sun.sun', 'below_horizon') %} {% set nacht_halt = state_attr('sensor.opti_forecast_score_sonnentag', 'load_source') != 'tagesmittel_24h' %} {% set ev_fehlt = state_attr('sensor.opti_forecast_score_sonnentag', 'load_source') in ['raw_60min_ev_fallback', 'current_house_ev_fallback'] %} {% if winter %}
         {{ true }}
       {% elif score is none %}
@@ -280,7 +281,7 @@ template_blocks:
       an_quelle: |
         {# Eine Score-Luecke entwertet kein echtes "an": die Herkunft bleibt score.
            Ein bei fehlender EV-Bereinigung gehaltenes "an" behaelt seine Herkunft;
-           ein Winter-"an" wird dabei nach dem Winter nicht zu score (#290). 
+           ein Winter-"an" wird dabei nach dem Winter nicht zu score (#290).
            Ein vom Winter-Tor erzwungenes "an" heisst winter (#257). #}
         {% set war_an = this is defined and this.state == 'on' %} {% set alt = this.attributes if this is defined and this.attributes is mapping else {} %} {% set winter_vorher = war_an and alt.get('an_quelle') == 'winter' %} {% set an_echt = war_an and alt.get('an_quelle', 'score') not in ['score_fehlt', 'winter'] %} {% set ev_fehlt = state_attr('sensor.opti_forecast_score_sonnentag', 'load_source') in ['raw_60min_ev_fallback', 'current_house_ev_fallback'] %} {% set rising = state_attr('sun.sun', 'next_rising') %} {% set rise = (rising | as_datetime | as_local) if rising else none %} {% set score = states('sensor.opti_forecast_score_sonnentag') | float(none) %} {% set nacht_halt = is_state('sun.sun', 'below_horizon') and state_attr('sensor.opti_forecast_score_sonnentag', 'load_source') != 'tagesmittel_24h' %} {# Winter nur, wenn das Tor allein traegt: ein auch vom Score
            getragenes "an" behaelt die Herkunft score und damit seine

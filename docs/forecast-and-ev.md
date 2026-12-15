@@ -242,6 +242,11 @@ keine Richtung (#155). Ein gehaltenes „an“ behält dabei seine `an_quelle`.
 Ohne Vorzustand gilt die Einstiegsregel. Bleibt der Abzug dauerhaft ungültig,
 etwa bei einer ausgefallenen Wallbox-Leistung, bleibt auch der Horizont auf
 seinem letzten Zustand; `score_load_error` im `reserve_plan` zeigt dann `ev_power`.
+Ausnahme im Winter: Das Winter-Tor hat Vorrang. Fällt der unbereinigte Score
+auf höchstens 2, ist der Horizont lang (`an_quelle` = `winter`), und steigt er
+wieder auf 3 oder mehr, gilt ein solches „an“ nicht als Vorzustand. Schwankt
+der Score bei dauerhaft ungültigem Abzug um diese Grenze, wechselt der
+Horizont deshalb mit.
 
 Morgen- und Sonnentag-Score teilen die Tagesprognose seit Issue #124 durch den
 Tagesbedarf statt durch die auf 24 Stunden hochgerechnete letzte Stunde. Die

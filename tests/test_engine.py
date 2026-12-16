@@ -833,18 +833,24 @@ def test_peak_precharge_requires_full_entry_gap_but_continues_below_reserve(
     assert result.states["sensor.opti_engine_diagnostics"] == "ok"
 
 
-@pytest.mark.parametrize("day,short", [
-    (dt.date(2026, 10, 31), True),
-    (dt.date(2026, 11, 1), False),
-    (dt.date(2026, 12, 15), False),
-    (dt.date(2027, 1, 15), False),
-    (dt.date(2027, 2, 28), False),
-    (dt.date(2027, 3, 1), True),
+@pytest.mark.parametrize("day,pv_kwh,score,short", [
+    (dt.date(2026, 10, 31), 4, "2", True),
+    (dt.date(2026, 11, 1), 4, "2", False),
+    (dt.date(2026, 12, 15), 4, "2", False),
+    (dt.date(2027, 1, 15), 4, "2", False),
+    (dt.date(2027, 2, 28), 4, "2", False),
+    (dt.date(2027, 3, 1), 4, "2", True),
+    # Issue #289: Ab Score 3 leert der Tageszweig den Horizont nach
+    # Sonnenaufgang ohnehin; das Winter-Tor laedt dafuer nachts nicht mehr
+    # bis maxsoc vor.
+    (dt.date(2026, 12, 8), 6, "3", True),
+    (dt.date(2026, 12, 8), 12.1, "6", True),
+    (dt.date(2027, 1, 15), 20, "10", True),
 ])
-def test_winter_gate_keeps_long_night_horizon(day, short):
+def test_winter_gate_keeps_long_night_horizon(day, pv_kwh, score, short):
     # Issue #257: Im Winter deckt die PV nach Sonnenaufgang die Abendspitze
-    # nicht, auch wenn der Sonnentag-Score gut ist. Der Nachthorizont endet
-    # dann nicht bei Sonnenaufgang plus Puffer, sondern nach 36 h.
+    # an schwachen Tagen nicht. Der Nachthorizont endet dann nicht bei
+    # Sonnenaufgang plus Puffer, sondern nach 36 h (#289: nur bis Score 2).
     now = dt.datetime.combine(day, dt.time(5, 0), tzinfo=TZ)
     rise = dt.datetime.combine(day, dt.time(8, 1), tzinfo=TZ)
     states = measurements(**{
@@ -854,9 +860,9 @@ def test_winter_gate_keeps_long_night_horizon(day, short):
         "input_number.opti_peak_min_aufschlag_ct": 5,
         "sensor.opti_house_consumption_w": 800,
         "sensor.opti_price_current_ct_kwh": 30,
-        "sensor.opti_forecast_today_kwh": 20,
-        "sensor.opti_forecast_tomorrow_kwh": 20,
-        "sensor.opti_forecast_remaining_today_kwh": 20,
+        "sensor.opti_forecast_today_kwh": pv_kwh,
+        "sensor.opti_forecast_tomorrow_kwh": pv_kwh,
+        "sensor.opti_forecast_remaining_today_kwh": pv_kwh,
         "sun.sun": "below_horizon",
     })
     attrs = {"sun.sun": {"next_rising": rise.isoformat(),
@@ -869,8 +875,10 @@ def test_winter_gate_keeps_long_night_horizon(day, short):
     result = evaluate(states=states, attributes=attrs, now=now)
 
     horizon = result.attributes["binary_sensor.opti_peak_horizont_lang"]
+    assert result.states["sensor.opti_forecast_score_sonnentag"] == score
     assert result.states["binary_sensor.opti_peak_horizont_lang"] == ("off" if short else "on")
-    assert ("Winter-Tor" in horizon["branch"]) is not short
+    assert ("Nachthorizont 36 h, Winter-Tor" in horizon["branch"]) is not short
+    assert ("Winter-Tor nur bis Score 2" in horizon["branch"]) is (short and day.month in (11, 12, 1, 2))
     assert horizon["an_quelle"] == ("score" if short else "winter")
     ende = dt.datetime.fromisoformat(result.attributes["sensor.opti_peak_reserve_soc"]["horizont_ende"])
     if short:
@@ -1207,8 +1215,17 @@ def test_winter_gate_switches_on_into_november_and_uses_local_month():
     short = evaluate(engine, _night_horizon_states(407), _winter_attrs(octo.replace(hour=7, minute=5)), octo)
     assert short.states["sensor.opti_forecast_score_sonnentag"] == "3"
     assert short.states[entity] == "off"
-    nov = evaluate(engine, _night_horizon_states(407),
-                   _winter_attrs(dt.datetime(2026, 11, 1, 7, 7, tzinfo=TZ)), octo.replace(hour=23))
+    nov_rise = _winter_attrs(dt.datetime(2026, 11, 1, 7, 7, tzinfo=TZ))
+    # Issue #289: Ab Score 3 gilt auch im Winter die normale Score-Regel.
+    nov_states = _night_horizon_states(407)
+    nov_states["sensor.opti_forecast_tomorrow_kwh"] = 2.5
+    nov_good = evaluate(engine, nov_states, nov_rise, octo.replace(hour=22))
+    assert nov_good.states["sensor.opti_forecast_score_sonnentag"] == "3"
+    assert nov_good.states[entity] == "off"
+    nov_states = _night_horizon_states(530)
+    nov_states["sensor.opti_forecast_tomorrow_kwh"] = 2.5
+    nov = evaluate(engine, nov_states, nov_rise, octo.replace(hour=23))
+    assert nov.states["sensor.opti_forecast_score_sonnentag"] == "2"
     assert nov.states[entity] == "on"
     assert nov.attributes[entity]["an_quelle"] == "winter"
     # UTC-Datum Februar, Ortszeit bereits Maerz: kein Winter-Tor.
@@ -2370,10 +2387,11 @@ def test_missing_ev_adjustment_does_not_hold_a_winter_gate_on_into_march():
     # Richtungen, ein vom Winter-Tor erzwungenes "an" aber nicht.
     feb = dt.datetime(2027, 2, 28, 3, 0, tzinfo=TZ)
     engine = _ev_engine(feb)
-    states = _ev_night_states("unavailable", 9.6)
+    # Score 2: das Winter-Tor zieht nur bis Score 2 (#289).
+    states = _ev_night_states("unavailable", 2.4)
     winter = evaluate(engine, states, _winter_attrs(feb.replace(hour=6, minute=55)), feb)
     assert winter.attributes[SUNNY]["load_source"] == "raw_60min_ev_fallback"
-    assert (winter.states[SUNNY], winter.states[HORIZON]) == ("8", "on")
+    assert (winter.states[SUNNY], winter.states[HORIZON]) == ("2", "on")
     assert winter.attributes[HORIZON]["an_quelle"] == "winter"
     march = evaluate(engine, states, _winter_attrs(dt.datetime(2027, 3, 1, 6, 53, tzinfo=TZ)),
                      feb.replace(hour=23))
@@ -2421,3 +2439,81 @@ def test_peak_ladder_keeps_balancing_taper_while_pv_balancing_is_due():
     assert result.reason.startswith("Peak-Leiter L1")
     assert result.mode == "Akku Dynamisch"
     assert float(result.states[POWER]) == 200  # Balancing .02C wie im Watchdog-Zweig
+
+
+@pytest.mark.parametrize("daily", [True, False])
+def test_winter_gate_on_from_missing_ev_adjustment_does_not_become_score_origin(daily):
+    # #290, Codex R1/R2: Score 3 (aus), kurz fehlende EV-Bereinigung mit Score 0
+    # aus der unbereinigten Last, dann wieder Score 3. Das "an" stammt nur aus
+    # dem Winter-Tor und darf nicht als echter Score-Vorzustand halten, auch
+    # nicht im Nachthalt mit 60-min-Nenner (ohne Tagesmittel).
+    now = dt.datetime(2026, 12, 8, 3, 0, tzinfo=TZ)
+    attrs = _winter_attrs(now.replace(hour=8, minute=15))
+    engine = _ev_engine(now) if daily else StrategyEngine()
+    before = evaluate(engine, _ev_night_states(500, 3.6), attrs, now)
+    assert (before.attributes[SUNNY]["load_source"] == "tagesmittel_24h") is daily
+    assert (before.states[SUNNY], before.states[HORIZON]) == ("3", "off")
+    gap = evaluate(engine, _ev_night_states("unavailable", 3.6, raw_w=10000), attrs,
+                   now + dt.timedelta(seconds=15))
+    assert gap.attributes[SUNNY]["load_source"] == "raw_60min_ev_fallback"
+    assert (gap.states[SUNNY], gap.states[HORIZON]) == ("0", "on")
+    assert gap.attributes[HORIZON]["an_quelle"] == "winter"
+    after = evaluate(engine, _ev_night_states(500, 3.6), attrs, now + dt.timedelta(seconds=30))
+    assert (after.states[SUNNY], after.states[HORIZON]) == ("3", "off")
+
+
+def test_winter_score_gap_keeps_real_score_origin():
+    # #290, Codex R1: Eine Score-Luecke im Winter macht aus einem echten
+    # Score-"an" kein Winter-"an"; die Folge 1 -> fehlt -> 3 haelt nachts
+    # wie 1 -> 1 -> 3.
+    entity = "binary_sensor.opti_peak_horizont_lang"
+    now = dt.datetime(2026, 12, 8, 3, 0, tzinfo=TZ)
+    attrs = _winter_attrs(now.replace(hour=8, minute=15))
+    engine = StrategyEngine()
+    low = evaluate(engine, _night_horizon_states(700), attrs, now)
+    assert low.states[SUNNY] == "1"
+    assert (low.states[entity], low.attributes[entity]["an_quelle"]) == ("on", "score")
+    gap_states = _night_horizon_states(700)
+    gap_states["sensor.opti_forecast_today_kwh"] = "unavailable"
+    gap = evaluate(engine, gap_states, attrs, now + dt.timedelta(minutes=1))
+    assert gap.states[SUNNY] == "unavailable"
+    assert (gap.states[entity], gap.attributes[entity]["an_quelle"]) == ("on", "score")
+    back = evaluate(engine, _night_horizon_states(407), attrs, now + dt.timedelta(minutes=2))
+    assert back.states[SUNNY] == "3"
+    assert back.states[entity] == "on"
+    assert "Vorzustand an gehalten" in back.attributes[entity]["branch"]
+
+
+def test_winter_ev_fallback_without_prior_state_stays_winter_origin():
+    # #290, Sourcery: Ohne Vorzustand erwirbt ein Score <= 1 aus der
+    # unbereinigten Last keine echte Herkunft; nach der Rueckkehr auf Score 3
+    # haelt der Nachthalt (60-min-Nenner) das Winter-"an" nicht.
+    now = dt.datetime(2026, 12, 8, 3, 0, tzinfo=TZ)
+    attrs = _winter_attrs(now.replace(hour=8, minute=15))
+    engine = StrategyEngine()
+    gap = evaluate(engine, _ev_night_states("unavailable", 3.6, raw_w=10000), attrs, now)
+    assert gap.attributes[SUNNY]["load_source"] == "raw_60min_ev_fallback"
+    assert (gap.states[SUNNY], gap.states[HORIZON]) == ("0", "on")
+    assert gap.attributes[HORIZON]["an_quelle"] == "winter"
+    after = evaluate(engine, _ev_night_states(500, 3.6), attrs, now + dt.timedelta(seconds=30))
+    assert after.attributes[SUNNY]["load_source"] != "tagesmittel_24h"
+    assert (after.states[SUNNY], after.states[HORIZON]) == ("3", "off")
+
+
+def test_ev_fallback_after_winter_does_not_turn_winter_on_into_score_origin():
+    # #290, Sourcery: Nach dem Winter haelt der Nachtzweig ein Winter-"an"
+    # bei rohem Score <= 1; die Herkunft wird dabei score_fehlt, nicht score.
+    feb = dt.datetime(2027, 2, 28, 3, 0, tzinfo=TZ)
+    engine = StrategyEngine()
+    winter = evaluate(engine, _night_horizon_states(530), _winter_attrs(feb.replace(hour=6, minute=55)), feb)
+    assert (winter.states[HORIZON], winter.attributes[HORIZON]["an_quelle"]) == ("on", "winter")
+    march_attrs = _winter_attrs(dt.datetime(2027, 3, 1, 6, 53, tzinfo=TZ))
+    night = feb.replace(hour=23)
+    gap = evaluate(engine, _ev_night_states("unavailable", 2.5, raw_w=10000), march_attrs, night)
+    assert gap.attributes[SUNNY]["load_source"] == "raw_60min_ev_fallback"
+    assert float(gap.states[SUNNY]) <= 1
+    assert (gap.states[HORIZON], gap.attributes[HORIZON]["an_quelle"]) == ("on", "score_fehlt")
+    after = evaluate(engine, _ev_night_states(407, 2.5), march_attrs, night + dt.timedelta(seconds=30))
+    assert after.attributes[SUNNY]["load_source"] != "raw_60min_ev_fallback"
+    assert float(after.states[SUNNY]) >= 3
+    assert after.states[HORIZON] == "off"

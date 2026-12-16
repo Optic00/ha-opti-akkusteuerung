@@ -206,11 +206,19 @@ Hysterese noch nachts. Ein bereits aus einem gültigen Score stammendes „an“
 behält seine Herkunft auch über eine Score-Lücke. Das Attribut `an_quelle`
 (`score`, `score_fehlt` oder `winter`) zeigt, woher der Zustand stammt; ein
 Wechsel wird wie ein Zustandswechsel sofort gespeichert.
-Fällt der nächste Sonnenaufgang in die Monate November bis Februar, ist der
-Horizont unabhängig vom Score lang (Winter-Tor, #257): Im Winter lädt die PV den
-Akku nach Sonnenaufgang bis zur Abendspitze nicht verlässlich nach, obwohl der
-Score schon ab 30 % Tagesdeckung als gut gilt. Das Attribut `an_quelle` heißt
-dann `winter`. Ein solches „an“ zählt wie `score_fehlt` nicht als Vorzustand und
+Fällt der nächste Sonnenaufgang in die Monate November bis Februar und liegt
+der Sonnentag-Score bei höchstens 2 (oder fehlt er), ist der Horizont lang
+(Winter-Tor, #257): An schwachen Wintertagen lädt die PV den Akku nach
+Sonnenaufgang bis zur Abendspitze nicht verlässlich nach. Ab Score 3 gelten
+auch im Winter die normalen Score-Regeln (#289), dieselbe Grenze wie im
+Tageszweig. Vorher lud Opti nachts bis `maxsoc` vor und verdrängte an sonnigen
+Wintertagen PV ins Netz. Die beiden Scores messen nicht dasselbe: Nachts zählt
+die Tagesdeckung, tagsüber der erwartete Überschuss im Verhältnis zum noch
+freien Akku. Fällt der Tagesscore nach Sonnenaufgang unter 3, berücksichtigt die
+Peak-Reserve wieder die Abendspitze desselben Tages, und für den Abend wird erst
+tagsüber vorgeladen. Das ist ein
+bewusster Zielkonflikt mit #257. Das Attribut
+`an_quelle` heißt bei einem vom Tor erzwungenen „an“ `winter`. Ein solches „an“ zählt wie `score_fehlt` nicht als Vorzustand und
 hält nach Februar weder nachts noch in der Hysterese noch bei fehlender
 EV-Bereinigung. Tagsüber gilt weiter der
 Tageszweig: Bei gutem Heute-Score und mindestens 3 Stunden bis Sonnenuntergang
@@ -235,6 +243,12 @@ keine Richtung (#155). Ein gehaltenes „an“ behält dabei seine `an_quelle`.
 Ohne Vorzustand gilt die Einstiegsregel. Bleibt der Abzug dauerhaft ungültig,
 etwa bei einer ausgefallenen Wallbox-Leistung, bleibt auch der Horizont auf
 seinem letzten Zustand; `score_load_error` im `reserve_plan` zeigt dann `ev_power`.
+Ausnahme im Winter: Das Winter-Tor hat Vorrang. Fällt der unbereinigte Score
+auf höchstens 2, ist der Horizont lang. Ein allein vom Tor erzwungenes „an“
+(`an_quelle` = `winter`) gilt nicht als Vorzustand, wenn der Score wieder auf 3
+oder mehr steigt; ein echtes Score-„an“ bleibt dagegen erhalten. Schwankt
+der Score bei dauerhaft ungültigem Abzug um diese Grenze, wechselt der
+Horizont deshalb mit.
 
 Morgen- und Sonnentag-Score teilen die Tagesprognose seit Issue #124 durch den
 Tagesbedarf statt durch die auf 24 Stunden hochgerechnete letzte Stunde. Die

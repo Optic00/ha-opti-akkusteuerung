@@ -15,9 +15,10 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   zulassen“ schaltete die Huawei-Steuerung den Netzladen-Schalter auch dann ein,
   wenn die Strategie nur aus PV-Überschuss laden wollte: Peak-Leiter L1/L2,
   Balancing auf PV (Dynamisch und „nur Laden“), Balancing-Haltefenster,
-  Arbitrage-, Rang- und Standby-Halten, ehrgeiziges Vorladen im Halten, EV-Vorrang
-  und EV-Vorbereitung, sowie eine unbekannte Entscheidung nach einem
-  Template-Fehler. Dort bleibt der Schalter jetzt aus. Wurde das Einschalten
+  Arbitrage-, Rang- und Standby-Halten, ehrgeiziges Vorladen im Halten, Peak-Leiter
+  L3, Extrempreis-Halten, EV-Sperre (auch wenn sie einen Entladewunsch in „nur
+  Laden“ umwandelt), EV-Vorrang und EV-Vorbereitung, sowie eine unbekannte
+  Entscheidung nach einem Template-Fehler. Dort bleibt der Schalter jetzt aus. Wurde das Einschalten
   gerade erst gesendet und noch nicht bestätigt, sendet Opti das Ausschalten
   trotzdem und wartet auf eine frische Rückmeldung. Ob der Wechselrichter mit
   eingeschaltetem Schalter tatsächlich Netzstrom zieht, ist noch nicht an einer

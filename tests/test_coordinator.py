@@ -5321,6 +5321,11 @@ async def test_balancing_hold_never_forces_minimum_grid_charge(
     # PV balancing in 'nur Laden' keeps the documented SMA minimum (#286 review).
     (None, "balancing_pv", "Akku nur Laden", True, False),
     (None, "balancing_hold", "Akku nur Laden", True, True),
+    # Holds before a peak and the EV lock (decision 21.12.2026): flag only.
+    (None, "peak_l3", "Akku nur Laden", True, False),
+    (None, "extreme_peak_hold", "Akku nur Laden", True, False),
+    (None, "ev_lock", "Akku nur Laden", True, False),
+    (None, "peak_l4", "Akku nur Laden", False, False),
     (None, "below_target", "Akku Dynamisch", False, False),
     (None, "below_target", "Akku nur Laden", False, False),
     ("Akku Dynamisch", "peak_l1", "Akku Dynamisch", False, False),
@@ -5348,6 +5353,27 @@ async def test_pv_surplus_only_decisions_flag_the_command(
     params = coordinator.device.async_apply.await_args.args[1]
     assert (params.get(PV_SURPLUS_ONLY) == 1) is pv_only
     assert (params["min_charge_w"] == 0) is no_minimum
+
+
+@pytest.mark.parametrize("requested, pv_only", [
+    ("Akku schnell Entladen", True), ("Akku nur Entladen", True), ("Akku Dynamisch", False)])
+async def test_ev_lock_safety_conversion_flags_pv_only(coordinator, hass, requested, pv_only):
+    """#283: a discharge request the EV lock turns into 'nur Laden' never grid charges."""
+    from custom_components.opti_akku.engine import Evaluation
+
+    coordinator.settings["input_boolean.akku_opti_automatik"] = True
+    coordinator.settings["input_boolean.opti_ev_akku_pause"] = True
+    coordinator.manual_mode = requested
+    coordinator.write_enabled = True
+    evaluation = Evaluation(
+        {**active_hold_evaluation().states, "sensor.opti_soc": 60,
+         "binary_sensor.opti_ev_schnellladung": "on"},
+        {}, "Akku Dynamisch", "Test", {}, decision_id="below_target")
+    with patch.object(coordinator.engine, "evaluate", return_value=evaluation):
+        data = await coordinator._async_update_data()
+    assert data["mode"] == "Akku nur Laden"
+    params = coordinator.device.async_apply.await_args.args[1]
+    assert (params.get(PV_SURPLUS_ONLY) == 1) is pv_only
 
 
 async def _real_sma(hass, entry):

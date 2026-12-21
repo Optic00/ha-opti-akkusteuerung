@@ -1592,6 +1592,15 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # cannot tell further AC surplus from grid power. A configured
             # minimum charge power stays, as documented for this branch.
             params[PV_SURPLUS_ONLY] = 1.0
+        if ((self.manual_mode is None and mode == "Akku nur Laden"
+                and result.decision_id in ("peak_l3", "extreme_peak_hold", "ev_lock"))
+                or (mode == "Akku nur Laden"
+                    and requested in ("Akku schnell Entladen", "Akku nur Entladen"))):
+            # Holds before an expensive peak and the EV discharge lock
+            # (including a discharge request the EV lock turned into 'nur
+            # Laden') never open a grid charging path (#283, decision
+            # 21.12.2026). The SMA minimum charge power is unchanged.
+            params[PV_SURPLUS_ONLY] = 1.0
         if (self.manual_mode is None and mode == "Akku nur Laden"
                 and result.decision_id == "unknown"):
             # A template error hides the branch, possibly the balancing hold

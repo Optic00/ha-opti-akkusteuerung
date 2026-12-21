@@ -1266,6 +1266,15 @@ async def test_command_signature_ignores_parameters_without_register_effect(devi
             == adapter.command_signature(sma.FAST_CHARGE, dict(base, charge_setpoint_w=30000)))
 
 
+async def test_pv_surplus_only_flag_has_no_sma_register_effect(device):
+    """#283: the Huawei grid charging flag changes neither SMA plan nor signature."""
+    adapter, _, _ = await _probed(device)
+    flagged = dict(PARAMETERS, pv_surplus_only=1.0)
+    for mode in sma.MODES:
+        assert adapter._parameters(mode, flagged) == adapter._parameters(mode, PARAMETERS), mode
+        assert adapter.command_signature(mode, flagged) == adapter.command_signature(mode, PARAMETERS), mode
+
+
 @pytest.mark.parametrize(
     "mode,key,before,after,same",
     [

@@ -1586,6 +1586,18 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # from PV surplus, never pull expensive grid power for the cycle.
             pv_surplus_only()
             charge_power_limits.append("Balancing im teuren Slot: Laden nur aus PV-Überschuss")
+        if (self.manual_mode is None and mode == "Akku nur Laden"
+                and result.decision_id == "balancing_pv"):
+            # PV balancing (#283 review): no grid charging path on devices that
+            # cannot tell further AC surplus from grid power. A configured
+            # minimum charge power stays, as documented for this branch.
+            params[PV_SURPLUS_ONLY] = 1.0
+        if (self.manual_mode is None and mode == "Akku nur Laden"
+                and result.decision_id == "unknown"):
+            # A template error hides the branch, possibly the balancing hold
+            # window; treat it as conservatively as the Dynamic case.
+            pv_surplus_only()
+            charge_power_limits.append("Entscheidung unbekannt: Laden nur aus PV-Überschuss")
         if self.manual_mode is None and result.decision_id == "balancing_hold":
             pv_surplus_only()
             charge_power_limits.append("Balancing-Haltefenster: kein Mindestladen aus dem Netz")
@@ -1706,8 +1718,13 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if fresh_hold is not None:
                         seen_cell_hold.append(fresh_hold)
                     # Pause and discharge do not charge; their charge fields
-                    # are filled anyway and must not supersede them.
-                    if (mode not in ("Akku Pause", "Akku nur Entladen", "Akku schnell Entladen")
+                    # are filled anyway and must not supersede them. Fast
+                    # discharge only where the device writes no charge window
+                    # for it (SMA opens one on entry, #286 review).
+                    if (mode not in ("Akku Pause", "Akku nur Entladen", *(
+                            ("Akku schnell Entladen",)
+                            if getattr(type(self.device), "FAST_DISCHARGE_CHARGE_FREE", False) is True
+                            else ()))
                             and cell_voltage_throttle.stricter(fresh_limit, params)):
                         return False
                     # A PV forecast (also one only configured for the demand

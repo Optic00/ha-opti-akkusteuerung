@@ -35,6 +35,8 @@ class HuaweiDevice:
     """Read Huawei Solar states without opening another Modbus connection."""
 
     PHASED = True
+    # Fast discharge forces the charge limit to 0 W (huawei_control._targets).
+    FAST_DISCHARGE_CHARGE_FREE = True
     supported_modes: tuple[str, ...] = ()
     supports_control_release = False
     command_execution_basis = "ha_service_and_entity_checks"

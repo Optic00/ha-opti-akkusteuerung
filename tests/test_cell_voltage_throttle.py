@@ -546,8 +546,16 @@ async def test_stage_seen_during_a_valid_write_is_kept(coordinator, hass):
     assert writes[-1][1]["charge_power_w"] == 256
 
 
-@pytest.mark.parametrize("mode", ["Akku Pause", "Akku nur Entladen", "Akku schnell Entladen"])
-async def test_stricter_stage_does_not_supersede_pause_or_discharge(coordinator, hass, mode):
+@pytest.mark.parametrize("mode, charge_free, expected", [
+    ("Akku Pause", False, "confirmed"),
+    ("Akku nur Entladen", False, "confirmed"),
+    # Huawei forces 0 W charge in fast discharge; SMA writes a charge window
+    # on entry, so a stricter stage supersedes it there (#286 review).
+    ("Akku schnell Entladen", True, "confirmed"),
+    ("Akku schnell Entladen", False, "superseded"),
+])
+async def test_stricter_stage_does_not_supersede_pause_or_discharge(
+        coordinator, hass, mode, charge_free, expected):
     enable_writes(coordinator, hass)
     with_source(coordinator)
     coordinator.device.async_read.return_value.update({SOC: 79, TEMP: 22})
@@ -555,8 +563,9 @@ async def test_stricter_stage_does_not_supersede_pause_or_discharge(coordinator,
     evaluation = precharge(3.46)
     evaluation = Evaluation(evaluation.states, {}, mode, "Test", {}, decision_id="test")
     set_cell(hass, 3.46)
-    with patch.object(coordinator.engine, "evaluate", return_value=evaluation):
+    with (patch.object(type(coordinator.device), "FAST_DISCHARGE_CHARGE_FREE", charge_free, create=True),
+          patch.object(coordinator.engine, "evaluate", return_value=evaluation)):
         data = await coordinator._async_update_data()
     assert data["mode"] == mode
-    assert data["command_result_this_update"] == "confirmed"
+    assert data["command_result_this_update"] == expected
     assert coordinator._cell_throttle_hold.stage == 3

@@ -93,7 +93,8 @@ def make_controller(hass, *, grid_surplus=False):
     async def handler(call):
         calls.append((call.domain, call.service, dict(call.data)))
         if call.domain == "homeassistant":
-            set_state(CONTROLS["forced_status"], hass.states.get(CONTROLS["forced_status"]).state)
+            entity = call.data.get("entity_id", CONTROLS["forced_status"])
+            set_state(entity, hass.states.get(entity).state)
         elif call.domain == "number":
             set_state(call.data["entity_id"], call.data["value"])
         elif call.domain == "select":
@@ -451,6 +452,61 @@ async def test_pv_surplus_only_during_phased_dynamic_never_enables_grid(hass):
     await c.apply(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0}, lambda: True)
     assert hass.states.get(CONTROLS["grid_charge"]).state == "off"
     assert c.last_mode == DYNAMIC
+
+
+async def test_pv_surplus_only_after_unconfirmed_grid_on_sends_fresh_off(hass):
+    """#286 review: an 'on' still in flight must not survive the switch-off.
+
+    HA still shows 'off', so a plain readback would skip turn_off. Cleanup
+    sends it anyway and waits for a state reported after that command.
+    """
+    c, calls, handler = make_controller(hass, grid_surplus=True)
+
+    async def delayed_on(call):
+        if call.service == "turn_on":
+            calls.append((call.domain, call.service, dict(call.data)))
+            return  # readback of 'on' still in flight
+        await handler(call)
+
+    hass.services.async_register("switch", "turn_on", delayed_on)
+    with pytest.raises(PendingCommandError):
+        await c.apply(DYNAMIC, PARAMS, lambda: True)
+    assert c._steps[0] == ("grid_charge", "on")
+    assert hass.states.get(CONTROLS["grid_charge"]).state == "off"
+    sent_on = max(i for i, call in enumerate(calls) if call[1] == "turn_on")
+    await c.apply(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0}, lambda: True)
+    after = calls[sent_on + 1:]
+    off = next(i for i, call in enumerate(after)
+               if call == ("switch", "turn_off", {"entity_id": CONTROLS["grid_charge"]}))
+    assert ("homeassistant", "update_entity", {"entity_id": CONTROLS["grid_charge"]}) in after[off:]
+    first_release = next(
+        i for i, (_, _, data) in enumerate(after)
+        if data.get("entity_id") == CONTROLS["charge_limit"] and data.get("value", 0) > 0
+    )
+    assert off < first_release
+    assert hass.states.get(CONTROLS["grid_charge"]).state == "off"
+    assert not c._grid_on_sent
+
+
+async def test_grid_charge_returns_after_pv_surplus_only_phase(hass):
+    """#286 review: the reverse flag change mid-transaction re-enables grid charge."""
+    c, _, handler = make_controller(hass, grid_surplus=True)
+
+    async def delayed(call):
+        if call.data.get("entity_id") != CONTROLS["discharge_limit"]:
+            await handler(call)
+
+    hass.services.async_register("number", "set_value", delayed)
+    with pytest.raises(PendingCommandError):
+        await c.apply(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0}, lambda: True)
+    assert ("grid_charge", "off") in c._steps
+    hass.services.async_register("number", "set_value", handler)
+    hass.states.async_set(
+        CONTROLS["discharge_limit"], 0, hass.states.get(CONTROLS["discharge_limit"]).attributes
+    )
+    await c.apply(DYNAMIC, PARAMS, lambda: True)
+    assert hass.states.get(CONTROLS["grid_charge"]).state == "on"
+    assert float(hass.states.get(CONTROLS["cutoff_soc"]).state) == 95
 
 
 async def test_cleanup_attempts_remaining_restrictions(hass):

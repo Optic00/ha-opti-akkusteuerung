@@ -91,6 +91,8 @@ class HuaweiController:
         self._refresh_requested = False
         self._cleanup_at: float | None = None
         self._cleanup_ok = False
+        # A grid charge 'on' was sent; its readback may still be in flight.
+        self._grid_on_sent = False
 
     def validate(self, *, check_states: bool = True) -> str:
         """Recheck ownership, availability, units, capabilities before every call."""
@@ -232,6 +234,8 @@ class HuaweiController:
             data["option"] = value
         else:
             service = "turn_on" if value == "on" else "turn_off"
+            if service == "turn_on":
+                self._grid_on_sent = True
         for _ in range(2):
             await self._call(domain, service, data, current)
             for _ in range(15):
@@ -325,6 +329,27 @@ class HuaweiController:
             and not self._number(parameters.get(PV_SURPLUS_ONLY, 0.0)) > 0
         )
 
+    async def _grid_off_fresh(self, current: Callable[[], bool]) -> None:
+        """Switch grid charging off even if HA still shows 'off'.
+
+        After an unconfirmed 'on', the old 'off' state is no evidence: the
+        inverter may report 'on' later. Send 'off' and require a state
+        reported after this command (#286 review).
+        """
+        entity_id = self.controls["grid_charge"]
+        for _ in range(2):
+            sent = dt_util.utcnow()
+            await self._call("switch", "turn_off", {"entity_id": entity_id}, current)
+            await self._call("homeassistant", "update_entity", {"entity_id": entity_id}, current)
+            for _ in range(15):
+                self._guard(current)
+                state = self._state("grid_charge")
+                if state.state.lower() == "off" and state.last_reported >= sent:
+                    self._grid_on_sent = False
+                    return
+                await self._sleep(1)
+        raise HuaweiControlError("Grid charge off not freshly confirmed")
+
     async def _pause(self, current: Callable[[], bool]) -> None:
         # Try every restriction even when another fails. Never restore positive
         # limits or change mode after an unconfirmed zero restriction.
@@ -336,7 +361,10 @@ class HuaweiController:
             ("grid_charge", "off"),
         ):
             try:
-                await self._set(role, target, current)
+                if role == "grid_charge" and self._grid_on_sent:
+                    await self._grid_off_fresh(current)
+                else:
+                    await self._set(role, target, current)
             except Exception as err:
                 failures.append(err)
         try:
@@ -493,6 +521,8 @@ class HuaweiController:
                 data["option"] = value
             else:
                 service = "turn_on" if value == "on" else "turn_off"
+                if service == "turn_on":
+                    self._grid_on_sent = True
         else:
             domain = "huawei_solar"
             service = {

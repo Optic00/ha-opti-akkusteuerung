@@ -3419,6 +3419,7 @@ async def test_ev_preparation_caps_pv_charge_and_never_sets_force_minima(coordin
     params=coordinator.device.async_apply.await_args.args[1]
     assert params['charge_power_w']==700
     assert params['min_charge_w']==0
+    assert params.get(PV_SURPLUS_ONLY)==1  # #283: no Huawei grid charge
     assert params['min_discharge_w']==0
     assert data['reason_details']=={'decision_id':'ev_preparation','engine_mode':'Akku nur Laden',
                                     'charge_power_limits':['Auto-Vorbereitung: nur PV-Überschuss vor dem Akku']}
@@ -5310,17 +5311,23 @@ async def test_balancing_hold_never_forces_minimum_grid_charge(
     assert (note in data["reason_details"]["charge_power_limits"]) == (expected == 0)
 
 
-@pytest.mark.parametrize("manual_mode, decision_id, engine_mode, pv_only", [
-    (None, "peak_l1", "Akku Dynamisch", True),
-    (None, "peak_l2", "Akku Dynamisch", True),
-    (None, "unknown", "Akku Dynamisch", True),
-    (None, "balancing_pv", "Akku Dynamisch", True),
-    (None, "balancing_hold", "Akku nur Laden", True),
-    (None, "below_target", "Akku Dynamisch", False),
-    ("Akku Dynamisch", "peak_l1", "Akku Dynamisch", False),
+@pytest.mark.parametrize("manual_mode, decision_id, engine_mode, pv_only, no_minimum", [
+    (None, "peak_l1", "Akku Dynamisch", True, True),
+    (None, "peak_l2", "Akku Dynamisch", True, True),
+    (None, "unknown", "Akku Dynamisch", True, True),
+    # A template error can hide the balancing hold window (#286 review).
+    (None, "unknown", "Akku nur Laden", True, True),
+    (None, "balancing_pv", "Akku Dynamisch", True, True),
+    # PV balancing in 'nur Laden' keeps the documented SMA minimum (#286 review).
+    (None, "balancing_pv", "Akku nur Laden", True, False),
+    (None, "balancing_hold", "Akku nur Laden", True, True),
+    (None, "below_target", "Akku Dynamisch", False, False),
+    (None, "below_target", "Akku nur Laden", False, False),
+    ("Akku Dynamisch", "peak_l1", "Akku Dynamisch", False, False),
+    ("Akku nur Laden", "unknown", "Akku nur Laden", False, False),
 ])
 async def test_pv_surplus_only_decisions_flag_the_command(
-    coordinator, hass, manual_mode, decision_id, engine_mode, pv_only
+    coordinator, hass, manual_mode, decision_id, engine_mode, pv_only, no_minimum
 ):
     """#283: decisions that only charge from PV surplus say so to the device.
 
@@ -5340,7 +5347,7 @@ async def test_pv_surplus_only_decisions_flag_the_command(
     assert data["mode"] == engine_mode
     params = coordinator.device.async_apply.await_args.args[1]
     assert (params.get(PV_SURPLUS_ONLY) == 1) is pv_only
-    assert (params["min_charge_w"] == 0) is pv_only
+    assert (params["min_charge_w"] == 0) is no_minimum
 
 
 async def _real_sma(hass, entry):

@@ -10,6 +10,23 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **Huawei schaltet in „nur PV“-Entscheidungen das Netzladen nicht mehr frei (#283).**
+  Mit der Option „Netzladen im Eigenverbrauch für zusätzliche AC-Erzeuger
+  zulassen“ schaltete die Huawei-Steuerung den Netzladen-Schalter auch dann ein,
+  wenn die Strategie nur aus PV-Überschuss laden wollte: Peak-Leiter L1/L2,
+  Balancing auf PV (Dynamisch und „nur Laden“), Balancing-Haltefenster,
+  Arbitrage-, Rang- und Standby-Halten, ehrgeiziges Vorladen im Halten, EV-Vorrang
+  und EV-Vorbereitung, sowie eine unbekannte Entscheidung nach einem
+  Template-Fehler. Dort bleibt der Schalter jetzt aus. Wurde das Einschalten
+  gerade erst gesendet und noch nicht bestätigt, sendet Opti das Ausschalten
+  trotzdem und wartet auf eine frische Rückmeldung. Ob der Wechselrichter mit
+  eingeschaltetem Schalter tatsächlich Netzstrom zieht, ist noch nicht an einer
+  Anlage geprüft. Ohne die Option (Standard) und für SMA ändert sich nichts.
+- **Huawei: „Akku schnell Entladen“ wird bei höherer Zellspannungsstufe nicht
+  mehr verworfen.** Huawei setzt die Ladegrenze in diesem Modus auf 0 W, eine
+  strengere Drosselstufe während des Schreibens bricht ihn deshalb nicht mehr ab
+  (Rest aus #282). Bei SMA bleibt es beim Abbruch, weil der Einstieg ein
+  Ladefenster schreibt.
 - **Winter-Tor lädt an sonnigen Wintertagen nicht mehr bis maxsoc vor (#289).**
   Der lange Nachthorizont im Winter (#257) gilt nur noch bis Sonnentag-Score 2.
   Ab Score 3 gelten auch im Winter die normalen Score-Regeln, dieselbe Grenze
@@ -57,16 +74,6 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
-- **Huawei lädt in „nur PV“-Entscheidungen nicht mehr aus dem Netz (#283).** Mit
-  der Option „Netzladen im Eigenverbrauch für zusätzliche AC-Erzeuger zulassen“
-  schaltete die Huawei-Steuerung den Netzladen-Schalter auch dann ein, wenn die
-  Strategie nur aus PV-Überschuss laden wollte, etwa in der Peak-Leiter L1/L2, im
-  Balancing-Haltefenster, beim Balancing im teuren Slot, in Halte-Entscheidungen
-  und beim EV-Vorrang. Diese Entscheidungen lassen den Schalter jetzt aus. Ohne
-  die Option (Standard) und für SMA ändert sich nichts.
-- **„Akku schnell Entladen“ wird bei höherer Zellspannungsstufe nicht mehr
-  verworfen.** Wie Pause und „nur Entladen“ lädt der Modus nicht, eine strengere
-  Drosselstufe während des Schreibens bricht ihn deshalb nicht mehr ab (Rest aus #282).
 - **Fälliges Balancing hält nicht mehr gegen die Preisspitze (#277).** Ist der
   Balancing-Watchdog auf PV-Vollladung, gibt die Peak-Leiter (L1/L2) PV-Laden
   jetzt bis zum Abschluss-SoC frei statt nur bis `maxsoc`. Bisher deckelte sie den

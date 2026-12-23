@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, patch
 import pytest
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from custom_components.opti_akku.device import (
     PV_SURPLUS_ONLY,
@@ -486,6 +487,61 @@ async def test_pv_surplus_only_after_unconfirmed_grid_on_sends_fresh_off(hass):
     assert off < first_release
     assert hass.states.get(CONTROLS["grid_charge"]).state == "off"
     assert not c._grid_on_sent
+
+
+@pytest.mark.parametrize("silent_off", [False, True])
+async def test_failed_fresh_off_still_blocks_the_next_release(hass, silent_off):
+    """#286 review R2: after a failed cleanup the next plan sends 'off' again.
+
+    HA still shows the old 'off'; no positive charge limit may follow before
+    a freshly reported 'off'.
+    """
+    c, calls, handler = make_controller(hass, grid_surplus=True)
+    broken = {"off": False}
+
+    async def switch(call):
+        if call.service == "turn_on":
+            calls.append((call.domain, call.service, dict(call.data)))
+            return  # readback of 'on' still in flight
+        if broken["off"]:
+            raise HomeAssistantError("turn_off failed")
+        if silent_off:
+            calls.append((call.domain, call.service, dict(call.data)))
+            return  # state only refreshes on update_entity
+        await handler(call)
+
+    hass.services.async_register("switch", "turn_on", switch)
+    hass.services.async_register("switch", "turn_off", switch)
+    with pytest.raises(PendingCommandError):
+        await c.apply(DYNAMIC, PARAMS, lambda: True)
+    assert c._steps[0] == ("grid_charge", "on")
+    broken["off"] = True
+    with pytest.raises(HuaweiControlError):
+        await c.apply(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0}, lambda: True)
+    assert c._grid_on_sent
+    assert hass.states.get(CONTROLS["grid_charge"]).state == "off"
+    broken["off"] = False
+    c._cleanup_at = None
+    start = len(calls)
+    for _ in range(10):
+        try:
+            await c.apply(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0}, lambda: True)
+            break
+        except PendingCommandError:
+            continue
+    after = calls[start:]
+    off = next(i for i, call in enumerate(after)
+               if call == ("switch", "turn_off", {"entity_id": CONTROLS["grid_charge"]}))
+    release = next(
+        i for i, (_, _, data) in enumerate(after)
+        if data.get("entity_id") == CONTROLS["charge_limit"] and data.get("value", 0) > 0
+    )
+    assert off < release
+    if silent_off:
+        refresh = after.index(
+            ("homeassistant", "update_entity", {"entity_id": CONTROLS["grid_charge"]}))
+        assert off < refresh < release
+    assert not c._grid_on_sent and c.last_mode == DYNAMIC
 
 
 async def test_grid_charge_returns_after_pv_surplus_only_phase(hass):

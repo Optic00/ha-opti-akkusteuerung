@@ -13,16 +13,21 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 - **Huawei schaltet in „nur PV“-Entscheidungen das Netzladen nicht mehr frei (#283).**
   Mit der Option „Netzladen im Eigenverbrauch für zusätzliche AC-Erzeuger
   zulassen“ schaltete die Huawei-Steuerung den Netzladen-Schalter auch dann ein,
-  wenn die Strategie nur aus PV-Überschuss laden wollte: Peak-Leiter L1/L2,
-  Balancing auf PV (Dynamisch und „nur Laden“), Balancing-Haltefenster,
-  Arbitrage-, Rang- und Standby-Halten, ehrgeiziges Vorladen im Halten, Peak-Leiter
-  L3, Extrempreis-Halten, EV-Sperre (auch wenn sie einen Entladewunsch in „nur
-  Laden“ umwandelt), EV-Vorrang und EV-Vorbereitung, sowie eine unbekannte
-  Entscheidung nach einem Template-Fehler. Dort bleibt der Schalter jetzt aus. Wurde das Einschalten
-  gerade erst gesendet und noch nicht bestätigt, sendet Opti das Ausschalten
-  trotzdem und wartet auf eine frische Rückmeldung. Ob der Wechselrichter mit
-  eingeschaltetem Schalter tatsächlich Netzstrom zieht, ist noch nicht an einer
-  Anlage geprüft. Ohne die Option (Standard) und für SMA ändert sich nichts.
+  wenn die Strategie nur aus PV-Überschuss laden wollte: Peak-Leiter L1/L2/L3,
+  Extrempreis-Halten, Balancing auf PV (Dynamisch und „nur Laden“),
+  Balancing-Haltefenster, Rang-Halten, ehrgeiziges Vorladen im Halten, EV-Sperre
+  (auch wenn sie einen Entladewunsch in „nur Laden“ umwandelt), EV-Vorrang und
+  EV-Vorbereitung. Dort bleibt der Schalter jetzt aus. Ist ein gesendetes
+  Einschalten noch nicht bestätigt, sendet Opti das Ausschalten trotzdem und gibt
+  Ladegrenzen erst nach einer frischen Rückmeldung frei, auch nach einer
+  fehlgeschlagenen Bereinigung. Ob der Wechselrichter mit eingeschaltetem
+  Schalter tatsächlich Netzstrom zieht, ist noch nicht an einer Anlage geprüft.
+  Ohne die Option (Standard) ändert sich nichts, und das Signal selbst ändert bei
+  SMA nichts.
+- **Unbekannte Entscheidung in „nur Laden“ lädt nur aus PV.** Verdeckt ein
+  Template-Fehler die Entscheidung, gilt in „nur Laden“ wie schon in „Dynamisch“
+  keine Mindestladeleistung mehr, damit ein verdecktes Balancing-Haltefenster
+  nicht aus dem Netz lädt. Das betrifft auch SMA.
 - **Huawei: „Akku schnell Entladen“ wird bei höherer Zellspannungsstufe nicht
   mehr verworfen.** Huawei setzt die Ladegrenze in diesem Modus auf 0 W, eine
   strengere Drosselstufe während des Schreibens bricht ihn deshalb nicht mehr ab

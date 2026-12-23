@@ -474,11 +474,25 @@ class HuaweiController:
             )
         return steps
 
+    def _fresh_off(self, role: str, value: Any) -> bool:
+        """Grid charge 'off' while an earlier 'on' is still unexplained.
+
+        Then an 'off' already shown in HA is no evidence (#286 review): the
+        step is sent anyway and needs a state reported after it.
+        """
+        return role == "grid_charge" and value == "off" and self._grid_on_sent
+
     def _confirmed(self, role: str, value: Any, sent: Any) -> bool:
         if role.startswith("force_"):
             state = self._state("forced_status")
             expected = "stopped" if role == "force_stop" else "discharging"
             return state.state.lower() == expected and state.last_reported >= sent
+        if self._fresh_off(role, value):
+            state = self._state("grid_charge")
+            if state.state.lower() == "off" and state.last_reported >= sent:
+                self._grid_on_sent = False
+                return True
+            return False
         return self._matches(role, value)
 
     async def _advance(self, role: str, value: Any, current: Callable[[], bool]) -> None:
@@ -489,11 +503,12 @@ class HuaweiController:
             if self._confirmed(role, value, sent):
                 self._pending = None
                 return
-            if role.startswith("force_") and not self._refresh_requested:
+            fresh_off = self._fresh_off(role, value)
+            if (role.startswith("force_") or fresh_off) and not self._refresh_requested:
                 await self._call(
                     "homeassistant",
                     "update_entity",
-                    {"entity_id": self.controls["forced_status"]},
+                    {"entity_id": self.controls["grid_charge" if fresh_off else "forced_status"]},
                     current,
                 )
                 self._refresh_requested = True
@@ -507,7 +522,11 @@ class HuaweiController:
                 raise HuaweiControlError(f"Readback did not confirm {role}")
         else:
             attempts = 0
-            if role in CONTROL_DOMAINS and self._matches(role, value):
+            if (
+                role in CONTROL_DOMAINS
+                and not self._fresh_off(role, value)
+                and self._matches(role, value)
+            ):
                 return
         if role in CONTROL_DOMAINS:
             domain = CONTROL_DOMAINS[role]

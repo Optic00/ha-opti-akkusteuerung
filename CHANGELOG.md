@@ -17,13 +17,15 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   Extrempreis-Halten, Balancing auf PV (Dynamisch und „nur Laden“),
   Balancing-Haltefenster, Rang-Halten, ehrgeiziges Vorladen im Halten, EV-Sperre
   (auch wenn sie einen Entladewunsch in „nur Laden“ umwandelt), EV-Vorrang und
-  EV-Vorbereitung. Dort bleibt der Schalter jetzt aus. Ist ein gesendetes
-  Einschalten noch nicht bestätigt, sendet Opti das Ausschalten trotzdem und gibt
-  Ladegrenzen erst nach einer frischen Rückmeldung frei, auch nach einer
-  fehlgeschlagenen Bereinigung. Ob der Wechselrichter mit eingeschaltetem
-  Schalter tatsächlich Netzstrom zieht, ist noch nicht an einer Anlage geprüft.
-  Ohne die Option (Standard) ändert sich nichts, und das Signal selbst ändert bei
-  SMA nichts.
+  EV-Vorbereitung. Dort bleibt der Schalter jetzt aus. Ob der Wechselrichter mit
+  eingeschaltetem Schalter tatsächlich Netzstrom zieht, ist noch nicht an einer
+  Anlage geprüft. Ohne die Option (Standard) ändert sich an dieser Auswahl
+  nichts, und das Signal selbst ändert bei SMA nichts.
+- **Huawei bestätigt das Ausschalten des Netzladens frisch.** Ist ein gesendetes
+  Einschalten (auch aus „Netzladen“ oder „schnell Laden“) noch nicht bestätigt,
+  sendet Opti beim nächsten Ausschalten den Befehl trotzdem und gibt Ladegrenzen
+  erst nach einer danach gemeldeten Rückmeldung frei, auch nach einer
+  fehlgeschlagenen Bereinigung. Das gilt für alle Huawei-Anlagen.
 - **Unbekannte Entscheidung in „nur Laden“ lädt nur aus PV.** Verdeckt ein
   Template-Fehler die Entscheidung, gilt in „nur Laden“ wie schon in „Dynamisch“
   keine Mindestladeleistung mehr, damit ein verdecktes Balancing-Haltefenster

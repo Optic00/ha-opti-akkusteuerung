@@ -606,6 +606,18 @@ class HuaweiController:
         old = dict(self._signature[1:])
         safe = {key: min(value, targets[key]) for key, value in old.items()}
         prior_first = self._steps[0]
+        # The in-flight step of this transaction may have reported its own
+        # value: that is its new confirmed bound, not a foreign change. Judge
+        # it against the value it was sent with, before any tightening
+        # (#286 review R4/R5).
+        own_role = None
+        if (
+            self._pending is not None
+            and prior_first[0] in safe
+            and self._matches(prior_first[0], prior_first[1])
+        ):
+            own_role = prior_first[0]
+            self._expected[own_role] = prior_first[1]
         self._steps = [
             (
                 role,
@@ -624,17 +636,11 @@ class HuaweiController:
         for role, value in safe.items():
             # A confirmed bound that drifted is a foreign change, not a new
             # target: abort to cleanup instead of rewriting it (#286 review R3).
-            own = (
-                self._pending is not None
-                and self._steps
-                and self._steps[0][0] == role
-                and self._matches(role, self._steps[0][1])
-            )
-            if own:
-                # The in-flight step of this transaction reported its value:
-                # that is the new confirmed bound, not a foreign change.
-                self._expected[role] = self._steps[0][1]
-            elif role in self._expected and not self._matches(role, self._expected[role]):
+            if (
+                role != own_role
+                and role in self._expected
+                and not self._matches(role, self._expected[role])
+            ):
                 raise HuaweiControlError("Confirmed restriction changed during transaction")
             if role in self._expected and self._number(self._state(role).state) > value:
                 restrictions.append((role, value))

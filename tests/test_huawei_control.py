@@ -619,8 +619,12 @@ async def test_pause_plan_ends_on_grid_switch(hass):
     assert c._plan(PAUSE, c._targets(PAUSE, PARAMS))[-1] == ("grid_charge", "off")
 
 
-async def test_own_pending_limit_report_is_not_drift(hass):
-    """#286 review R4: the in-flight step reporting its own value is no drift."""
+@pytest.mark.parametrize("next_power", [1600, 1400])
+async def test_own_pending_limit_report_is_not_drift(hass, next_power):
+    """#286 review R4/R5: the in-flight step reporting its own value is no drift.
+
+    Rising and falling targets, each with a freshly pending 1500 W release.
+    """
     c, calls, handler = make_controller(hass, grid_surplus=True)
     c._grid_on_sent = False
     held = {}
@@ -645,16 +649,23 @@ async def test_own_pending_limit_report_is_not_drift(hass):
         hass.states.get(CONTROLS["charge_limit"]).attributes,
     )
     hass.services.async_register("number", "set_value", handler)
-    for power in (1600, 1400):
-        for _ in range(10):
-            try:
-                await c.apply(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0, "charge_power_w": power},
-                              lambda: True)
-                break
-            except PendingCommandError as err:
-                assert not isinstance(err, HuaweiControlError)
-        assert float(hass.states.get(CONTROLS["charge_limit"]).state) == power
-        assert c.last_error is None
+    for _ in range(10):
+        try:
+            await c.apply(
+                DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0, "charge_power_w": next_power},
+                lambda: True,
+            )
+            break
+        except PendingCommandError:
+            continue
+    assert c.last_error is None
+    assert float(hass.states.get(CONTROLS["charge_limit"]).state) == next_power
+    assert not any(
+        data.get("entity_id") == CONTROLS["charge_limit"] and data.get("value") == 0
+        for _, _, data in calls[calls.index(("number", "set_value",
+                                             {"entity_id": CONTROLS["charge_limit"],
+                                              "value": 1500.0})):]
+    )
 
 
 async def test_grid_block_in_same_mode_closes_behind_zero_limits(hass):

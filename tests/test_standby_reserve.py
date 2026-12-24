@@ -9,6 +9,7 @@ from custom_components.opti_akku.alerts import SMA_STANDBY_STATUS_CODES
 from custom_components.opti_akku.battery_model import BatteryModel
 from custom_components.opti_akku.engine import Evaluation
 from custom_components.opti_akku.standby_reserve import (
+    STANDBY_CHARGE_DECISION,
     STANDBY_RESERVE_DECISION,
     apply_standby_reserve,
     grid_charge_blocked,
@@ -103,20 +104,35 @@ def test_price_below_feed_in_before_sunrise_needs_no_peak(peak_reserve_active):
                   sunrise=local(15, 4, 50).isoformat())["status"] == "none"
 
 
+def test_price_below_feed_in_waits_for_the_cheaper_slot_after_sunrise():
+    """#287: 1 ct at 05:00 is no charging window while -2 ct follows after sunrise."""
+    # Flat cheap night: no peak in between, the window reaches the lower price.
+    flat = {"today": day_prices(2.5), "tomorrow": day_prices(2.5, ((5, 0), (5, 30), 1.0), ((9, 0), (9, 30), -2.0))}
+    assert window(price_series=flat)["status"] == "none"
+    # Within the entry band of 0.5 ct the earlier slot is already the window.
+    near = {"today": day_prices(2.5), "tomorrow": day_prices(2.5, ((5, 0), (5, 30), 1.0), ((9, 0), (9, 30), 0.6))}
+    assert window(price_series=near)["at"] == local(15, 5, 0).isoformat()
+    # A peak in between that pays off against 1 ct ends the window: 05:00 counts.
+    peak = {"today": day_prices(32.0), "tomorrow": day_prices(32.0, ((5, 0), (5, 30), 1.0), ((9, 0), (9, 30), -2.0))}
+    assert window(price_series=peak)["at"] == local(15, 5, 0).isoformat()
+    # Beyond the horizon the strategy does not see the lower price either.
+    assert window(price_series=flat, horizon_end=local(15, 8, 30).isoformat())["at"] == local(15, 5, 0).isoformat()
+
+
 PLANNED = {"status": "planned", "at": local(15, 2, 0).isoformat(), "kind": "grid_precharge"}
 
 
-def evaluation(mode="Akku Dynamisch", soc=3, minsoc=0, sun="below_horizon", decision_id="above_target"):
+def evaluation(mode="Akku Dynamisch", soc=3, minsoc=0, sun="below_horizon", decision_id="above_target", maxsoc=95):
     return Evaluation(
         {"sensor.opti_strategie_vorschau": mode, "sensor.opti_soc": soc,
-         "input_number.minsoc": minsoc, "sun.sun": sun},
+         "input_number.minsoc": minsoc, "input_number.maxsoc": maxsoc, "sun.sun": sun},
         {"sensor.opti_strategie_vorschau": {"grund": "ueber Ziel-SoC"}},
         mode, "ueber Ziel-SoC", {}, decision_id=decision_id)
 
 
-def apply(result=None, *, reserve=3, backend="sma", plan=PLANNED, latched=False, eligible=True):
+def apply(result=None, *, reserve=3, backend="sma", plan=PLANNED, latched=False, eligible=True, charging=False):
     return apply_standby_reserve(result or evaluation(), reserve_soc=reserve, backend=backend,
-                                 window=plan, latched=latched, eligible=eligible, timezone=TZ)
+                                 window=plan, latched=latched, eligible=eligible, timezone=TZ, charging=charging)
 
 
 @pytest.mark.parametrize("mode", ["Akku Dynamisch", "Akku nur Entladen", "Akku Automatisch"])
@@ -162,6 +178,59 @@ def test_reserve_releases_without_all_preconditions(kwargs, source, status):
     held, report, latched = apply(source, latched=True, **kwargs)
     assert held is source
     assert (report["status"], report["controls_battery"], latched) == (status, False, False)
+
+
+@pytest.mark.parametrize("minsoc", [0, 3, 10])
+@pytest.mark.parametrize("soc", [0, 2])
+def test_below_the_reserve_a_maintenance_charge_starts(minsoc, soc):
+    """#291: MinSOC is a discharge lock only; self-discharge still empties the battery."""
+    source = evaluation("Akku nur Laden", soc=soc, minsoc=minsoc, decision_id="minimum_soc")
+    held, report, latched = apply(source)
+    assert (held.mode, held.decision_id) == ("Akku Netzladen", STANDBY_CHARGE_DECISION)
+    assert held.reason == "Standby-Reserve: Erhaltungsladung bis 5 % (Netzladen ab 02:00 geplant)"
+    assert held.states["sensor.opti_strategie_vorschau"] == "Akku Netzladen"
+    assert (report["status"], report["target_soc"], report["controls_battery"], latched) == (
+        "charging", 5, True, True)
+
+
+def test_maintenance_charge_runs_to_the_release_band_and_does_not_restart_there():
+    source = evaluation("Akku nur Laden", soc=4, minsoc=10, decision_id="minimum_soc")
+    assert apply(source, charging=True)[0].decision_id == STANDBY_CHARGE_DECISION
+    assert apply(source)[1]["status"] == "minsoc_covers"
+    done = evaluation("Akku nur Laden", soc=5, minsoc=10, decision_id="minimum_soc")
+    assert apply(done, charging=True)[0] is done
+    # With a lower MinSOC the discharge lock takes over at the target.
+    held, report, _latched = apply(evaluation(soc=5), latched=True, charging=True)
+    assert (held.mode, report["status"]) == ("Akku nur Laden", "holding")
+
+
+def test_maintenance_charge_never_exceeds_maxsoc():
+    source = evaluation("Akku nur Laden", soc=3, minsoc=10, maxsoc=4, decision_id="minimum_soc")
+    assert apply(source, charging=True)[1]["target_soc"] == 4
+    full = evaluation("Akku nur Laden", soc=2, minsoc=10, maxsoc=2, decision_id="minimum_soc")
+    assert apply(full)[0] is full
+
+
+@pytest.mark.parametrize("decision", ["peak_l1", "peak_l2", "balancing_hold", "ev_lock", "ev_priority", "unknown"])
+def test_maintenance_charge_yields_to_peaks_and_protective_decisions(decision):
+    source = evaluation("Akku nur Laden", soc=2, minsoc=10, decision_id=decision)
+    held, report, _latched = apply(source, charging=True)
+    assert held is source
+    assert (report["status"], report["controls_battery"]) == ("below_reserve", False)
+    # A discharging peak decision at a lower MinSOC is still blocked.
+    assert apply(evaluation("Akku nur Entladen", soc=2, decision_id=decision))[0].mode == "Akku nur Laden"
+
+
+def test_maintenance_charge_needs_every_precondition():
+    source = evaluation("Akku nur Laden", soc=2, minsoc=10, decision_id="minimum_soc")
+    day = evaluation("Akku nur Laden", soc=2, minsoc=10, sun="above_horizon", decision_id="minimum_soc")
+    for kwargs in ({"plan": {"status": "none"}}, {"reserve": 0}, {"backend": "huawei_solar"}, {"eligible": False}):
+        assert apply(source, charging=True, **kwargs)[0] is source
+    assert apply(day, charging=True)[0] is day
+    # Pause and a running grid charge of the strategy stay untouched.
+    for mode in ("Akku Pause", "Akku Netzladen"):
+        other = evaluation(mode, soc=2, decision_id="minimum_soc")
+        assert apply(other)[0] is other
 
 
 def blocked_data(**overrides):

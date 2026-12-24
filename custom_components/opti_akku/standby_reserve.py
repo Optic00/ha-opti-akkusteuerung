@@ -18,8 +18,13 @@ This module therefore holds a small reserve only while it matters:
 Then a discharging mode becomes "Akku nur Laden" (a discharge lock; at night
 there is no PV to charge from). Charging and non-discharging modes, and any
 mode the strategy chose for a higher-priority reason, stay untouched. Missing
-or invalid inputs release the reserve (fail-open): it only ever withholds
-energy, it never adds a grid import.
+or invalid inputs release the reserve (fail-open).
+
+A discharge lock does not stop the slow self-discharge over several dark days
+(issue #291: 9 % to 0 % in 3.3 days at MinSOC). If the SoC is *below* the
+reserve under the same conditions, a short maintenance charge from the grid
+lifts it to the reserve plus ``RELEASE_BAND``. It replaces only decisions
+without a protective or price peak reason (``CHARGE_OVER_DECISIONS``).
 
 ``grid_charge_blocked`` detects the failure this reserve prevents: the
 strategy requests "Akku Netzladen" while the inverter reports the documented
@@ -34,11 +39,14 @@ from dataclasses import replace
 from datetime import datetime, tzinfo
 from typing import Any
 
+from .ambitious_precharge import DECISION as AMBITIOUS_DECISION
+from .ambitious_precharge import OVERRIDABLE_DECISIONS
 from .arbitrage import DISCHARGING_MODES, _instant, _price_periods
 from .battery_model import BatteryModel
-from .peak_rank import _classify, _hour_start, _number, _refill
+from .peak_rank import _below_feed_in, _classify, _hour_start, _number, _refill
 
 STANDBY_RESERVE_DECISION = "standby_reserve"
+STANDBY_CHARGE_DECISION = "standby_charge"
 HOLD_MODE = "Akku nur Laden"
 GRID_CHARGE_MODE = "Akku Netzladen"
 SMA_BACKENDS = frozenset({"sma", "sma_modbus"})
@@ -46,6 +54,12 @@ SMA_BACKENDS = frozenset({"sma", "sma_modbus"})
 # SoC holds of the strategy (MinSOC, L3/L4) do; SoC readings of an idle
 # battery may step by one percent.
 RELEASE_BAND = 2.0
+# Decisions a maintenance charge may replace. Not among them: discharging in a
+# price peak (the charge waits until it ends), balancing, EV locks and unknown
+# decisions. An ambitious precharge plan counts while it only holds.
+CHARGE_OVER_DECISIONS = OVERRIDABLE_DECISIONS | {AMBITIOUS_DECISION}
+# Fallback of the peak reserve template for a missing surcharge setting.
+FALLBACK_SURCHARGE_CT = 10.0
 # Largest PV or battery power (W) still consistent with an idle inverter, as
 # alerts.STANDBY_IDLE_W.
 IDLE_W = 50.0
@@ -86,21 +100,21 @@ def next_grid_charge(
     if current is None:
         return {"status": "data_missing", "detail": "price_series"}
     feed_in = value if (value := _number(feed_in_ct)) is not None else 0
+    surcharge = _number(surcharge_ct)
+    spread = value if (value := _number(spread_ct)) is not None else 10
     # Grid charging below the feed-in tariff does not depend on a peak (first
-    # branch of decisions.yaml); its window band only narrows the slot, so any
-    # such slot before sunrise counts.
-    below_feed_in = next((i for i in range(current, len(periods))
-                          if periods[i][0] < rising and periods[i][2] < feed_in), None)
+    # branch of decisions.yaml), only on its charging window (#287).
+    below_feed_in = _below_feed_in(
+        periods, current, end, rising, timezone, feed_in=feed_in, spread=spread,
+        surcharge=surcharge if surcharge is not None else FALLBACK_SURCHARGE_CT, model=battery_model)
     if below_feed_in is not None:
         return {"status": "planned", "at": periods[below_feed_in][0].isoformat(),
                 "kind": "grid_below_feed_in", "sunrise": rising.isoformat()}
     if not peak_reserve_active:
         # Without a peak reserve the precharge branch cannot fire.
         return {"status": "none", "sunrise": rising.isoformat()}
-    surcharge = _number(surcharge_ct)
     if surcharge is None:
         return {"status": "data_missing", "detail": "surcharge"}
-    spread = value if (value := _number(spread_ct)) is not None else 10
     window_start = _hour_start(now, timezone)
     window = [i for i, slot in enumerate(periods) if window_start <= slot[0] < end]
     window_min = min(periods[i][2] for i in window) if window else None
@@ -120,6 +134,19 @@ def next_grid_charge(
             "sunrise": rising.isoformat()}
 
 
+def _replace_mode(result: Any, mode: str, reason: str, decision_id: str) -> Any:
+    states = {**result.states, "sensor.opti_strategie_vorschau": mode}
+    attributes = {
+        **result.attributes,
+        "sensor.opti_strategie_vorschau": {
+            **result.attributes.get("sensor.opti_strategie_vorschau", {}),
+            "grund": reason,
+        },
+    }
+    return replace(result, mode=mode, reason=reason, states=states, attributes=attributes,
+                   decision_id=decision_id)
+
+
 def apply_standby_reserve(
     result: Any,
     *,
@@ -129,8 +156,13 @@ def apply_standby_reserve(
     latched: bool,
     eligible: bool,
     timezone: tzinfo,
+    charging: bool = False,
 ) -> tuple[Any, dict[str, Any], bool]:
-    """Block a discharge at the reserve; return result, report and new latch."""
+    """Block a discharge at the reserve, recharge below it; return result, report and new latch.
+
+    ``charging`` says that the previous cycle ran the maintenance charge, which
+    then continues up to its target instead of stopping at the reserve.
+    """
     reserve = _number(reserve_soc)
     states = getattr(result, "states", {})
     soc = _number(states.get("sensor.opti_soc"))
@@ -149,29 +181,29 @@ def apply_standby_reserve(
         return result, {**report, "status": "no_grid_charge_planned"}, False
     if soc is None or minsoc is None:
         return result, {**report, "status": "data_missing"}, False
+    at = _instant(window.get("at"))
+    when = at.astimezone(timezone).strftime("%H:%M") if at is not None else "?"
+    mode = getattr(result, "mode", None)
+    maxsoc = _number(states.get("input_number.maxsoc"))
+    target = min(reserve + RELEASE_BAND, 95.0 if maxsoc is None else maxsoc)
+    if (soc < (target if charging else min(reserve, target))
+            and getattr(result, "decision_id", None) in CHARGE_OVER_DECISIONS
+            and (mode == HOLD_MODE or mode in DISCHARGING_MODES)):
+        reason = f"Standby-Reserve: Erhaltungsladung bis {target:g} % (Netzladen ab {when} geplant)"
+        return (_replace_mode(result, GRID_CHARGE_MODE, reason, STANDBY_CHARGE_DECISION),
+                {**report, "status": "charging", "target_soc": target, "controls_battery": True}, True)
     if minsoc >= reserve:
-        return result, {**report, "status": "minsoc_covers"}, False
+        # MinSOC blocks discharging, but does not keep the SoC up (#291).
+        return result, {**report, "status": "minsoc_covers" if soc >= reserve else "below_reserve"}, False
     limit = reserve + (RELEASE_BAND if latched else 0.0)
     if soc > limit:
         return result, {**report, "status": "armed"}, False
-    if getattr(result, "mode", None) not in DISCHARGING_MODES:
+    if mode not in DISCHARGING_MODES:
         # Already not discharging (MinSOC, Pause, grid charging): keep the
         # latch so a later discharge decision inside the band stays blocked.
         return result, {**report, "status": "not_discharging"}, True
-    at = _instant(window.get("at"))
-    when = at.astimezone(timezone).strftime("%H:%M") if at is not None else "?"
     reason = f"Standby-Reserve ({reserve:g} %, Netzladen ab {when} geplant)"
-    values = dict(states)
-    values["sensor.opti_strategie_vorschau"] = HOLD_MODE
-    attributes = {
-        **result.attributes,
-        "sensor.opti_strategie_vorschau": {
-            **result.attributes.get("sensor.opti_strategie_vorschau", {}),
-            "grund": reason,
-        },
-    }
-    held = replace(result, mode=HOLD_MODE, reason=reason, states=values, attributes=attributes,
-                   decision_id=STANDBY_RESERVE_DECISION)
+    held = _replace_mode(result, HOLD_MODE, reason, STANDBY_RESERVE_DECISION)
     return held, {**report, "status": "holding", "controls_battery": True}, True
 
 

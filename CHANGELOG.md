@@ -10,6 +10,20 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **STP SE schläft auch nach mehreren dunklen Tagen nicht vor geplantem Netzladen ein (#291).**
+  Die Standby-Reserve galt bei MinSOC ab Höhe der Reserve als erfüllt und sperrte sonst
+  nur das Entladen. Durch den Eigenverbrauch sank ein Akku trotz MinSOC 10 % von
+  9 auf 0 %, und das Netzladen begann 31 Minuten zu spät. Liegt der Ladestand
+  nachts vor geplantem Netzladen unter der Reserve, lädt Opti jetzt kurz aus dem
+  Netz bis 2 % darüber (Entscheidung `standby_charge`, nur SMA). In Nächten ohne
+  geplantes Netzladen ändert sich nichts, Reserve 0 schaltet auch das aus. Die
+  Diagnose meldet `below_reserve` statt `minsoc_covers`, wenn der Ladestand
+  darunter liegt und nicht geladen wird.
+- **Standby-Reserve kennt das Ladefenster unter der Einspeisevergütung (#287, Punkt 2).**
+  Sie meldete den ersten Slot vor Sonnenaufgang unter der Vergütung als geplant,
+  auch wenn die Strategie auf einen günstigeren Slot nach Sonnenaufgang wartet.
+  Jetzt gilt dieselbe Fensterregel wie in der Strategie.
+
 - **Huawei schaltet in „nur PV“-Entscheidungen das Netzladen nicht mehr frei (#283).**
   Mit der Option „Netzladen im Eigenverbrauch für zusätzliche AC-Erzeuger
   zulassen“ schaltete die Huawei-Steuerung den Netzladen-Schalter auch dann ein,

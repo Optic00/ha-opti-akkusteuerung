@@ -71,7 +71,12 @@ from .source_quality import DEFAULT_FORECAST_MAX_AGE, forecast_poll_states, fore
 from .negative_price_hold import NegativePriceHoldShadow, negative_price_hold_check
 from .peak_rank import HOLD_DECISION as PEAK_RANK_HOLD_DECISION
 from .peak_rank import PeakRankShadow, apply_peak_rank_hold, peak_rank_check
-from .standby_reserve import STANDBY_RESERVE_DECISION, apply_standby_reserve, next_grid_charge
+from .standby_reserve import (
+    STANDBY_CHARGE_DECISION,
+    STANDBY_RESERVE_DECISION,
+    apply_standby_reserve,
+    next_grid_charge,
+)
 from . import ambitious_precharge
 from .peak_rank import model_assumptions as peak_rank_model_assumptions
 from .planner_shadow import ForecastHistory, PlannerInputs, PlannerShadow, price_periods, pv_forecast_hourly
@@ -339,6 +344,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Memory only: after a restart the fresh check decides.
         self._peak_rank_latch: tuple[tuple[str, Any], str] | None = None
         self._standby_reserve_latched = False
+        self._standby_charging = False
         # Memory only: a running ambitious precharge charges up to its target.
         self._ambitious_charging = False
         # Pair index of the PV time series the last ambitious plan used (#264 review).
@@ -1300,6 +1306,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Neither may the engine's hysteresis continue the grid charge or hold
             # of the ambitious precharge after the plan ends.
             or previous_data.get("decision_id") == ambitious_precharge.DECISION
+            # Nor the maintenance charge of the standby reserve (#291).
+            or previous_data.get("decision_id") == STANDBY_CHARGE_DECISION
         ):
             # The engine continues from its own L1/L2 mode, not from the hold:
             # the L2 band reads the previous mode.
@@ -2412,10 +2420,13 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 latched=self._standby_reserve_latched,
                 eligible=self.strategy_enabled and self.manual_mode is None,
                 timezone=dt_util.DEFAULT_TIME_ZONE,
+                charging=self._standby_charging,
             )
-        except Exception as err:  # Fail-open: the reserve only ever withholds energy.
+            self._standby_charging = held.decision_id == STANDBY_CHARGE_DECISION
+        except Exception as err:  # Without a verdict the strategy decides alone, no maintenance charge.
             _LOGGER.debug("Standby reserve unavailable: %s", type(err).__name__)
             self._standby_reserve_latched = False
+            self._standby_charging = False
             return result, {"status": "error", "controls_battery": False}
         return held, report
 

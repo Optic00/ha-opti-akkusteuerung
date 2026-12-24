@@ -65,9 +65,20 @@ Ladestand Opti Akku das Entladen beendet, wenn vor Sonnenaufgang ein
 Netzladefenster möglich ist. Geprüft werden dieselben Bedingungen wie beim
 Peak-Vorladen und beim Laden unter der Einspeisevergütung; künftiger Ladestand
 und Prognosewert gelten dabei als erfüllt. In Nächten ohne mögliches Netzladen
-entlädt der Akku weiter bis zum minimalen Ladestand. Liegt dieser gleich hoch
-oder höher, wirkt die Reserve nicht. Der Modus wird „Akku nur Laden“ ohne
-Mindestladen; aus dem Netz lädt erst der Netzlade-Zweig selbst. Die
+entlädt der Akku weiter bis zum minimalen Ladestand. An der Reserve wird der
+Modus „Akku nur Laden“ ohne Mindestladen.
+
+Eine Entladesperre hält den Ladestand über mehrere dunkle Tage nicht: Durch den
+Eigenverbrauch sank er bei einem Melder trotz MinSOC 10 % in gut drei Tagen von
+9 auf 0 % ([#291](https://github.com/Optic00/ha-opti-akkusteuerung/issues/291)).
+Liegt er unter der Reserve und sind die übrigen Bedingungen erfüllt, lädt Opti
+Akku kurz aus dem Netz bis 2 % über die Reserve („Erhaltungsladung“,
+Entscheidung `standby_charge`), auch wenn MinSOC höher ist. Der Preis spielt
+dabei keine Rolle; bei 10 kWh Kapazität sind es höchstens rund 0,6 kWh. Entlädt
+der Akku gerade in einer Preisspitze, wartet die Erhaltungsladung deren Ende ab.
+Balancing, E-Auto-Sperren und manuelle Modi haben Vorrang. Ist der Akku schon
+vor Sonnenuntergang leer oder kein Netzladen geplant, hilft sie nicht. Mit 0
+ist auch sie aus. Die
 Mindestgrenze, ab der ein Gerät wach bleibt, ist nicht für jede Anlage belegt:
 Ein Melder kam mit 2 % aus. Bleibt angefordertes Netzladen trotzdem am Standby
 hängen, meldet *Einstellungen → Reparaturen* „Netzladen blockiert:

@@ -25,7 +25,13 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   Einschalten (auch aus „Netzladen“ oder „schnell Laden“) noch nicht bestätigt,
   sendet Opti beim nächsten Ausschalten den Befehl trotzdem und gibt Ladegrenzen
   erst nach einer danach gemeldeten Rückmeldung frei, auch nach einer
-  fehlgeschlagenen Bereinigung. Das gilt für alle Huawei-Anlagen.
+  fehlgeschlagenen Bereinigung. Nach einem Fehlschlag wartet der nächste Versuch
+  30 s, Ladegrenzen bleiben solange zu. Nach einem Neustart von Opti gilt ein
+  früheres Einschalten vorsorglich als ungeklärt. Die Pause prüft den Schalter
+  nach dem Moduswechsel erneut und meldet nur Erfolg, wenn alle Pausenziele
+  zugleich stimmen. Weicht eine bestätigte Grenze während eines Wechsels ab,
+  bricht Opti in die Pause ab, statt sie neu zu setzen. Das gilt für alle
+  Huawei-Anlagen.
 - **Unbekannte Entscheidung in „nur Laden“ lädt nur aus PV.** Verdeckt ein
   Template-Fehler die Entscheidung, gilt in „nur Laden“ wie schon in „Dynamisch“
   keine Mindestladeleistung mehr, damit ein verdecktes Balancing-Haltefenster

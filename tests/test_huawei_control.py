@@ -613,6 +613,53 @@ async def test_pause_rechecks_grid_switch_after_mode_change(hass):
     assert ("switch", "turn_off", {"entity_id": CONTROLS["grid_charge"]}) in calls[mode_call:]
 
 
+async def test_pause_confirms_grid_off_freshly_after_mode_change(hass):
+    """#286 Sourcery: the mode change may enable grid charging while HA still
+    shows the old 'off'; only a refresh reveals it."""
+    c, calls, handler = make_controller(hass)
+    c._grid_on_sent = False
+    hass.states.async_set(CONTROLS["mode"], TOU, hass.states.get(CONTROLS["mode"]).attributes)
+    device = {"grid": "off"}
+
+    async def inverter(call):
+        entity = call.data.get("entity_id")
+        if call.domain == "select" and entity == CONTROLS["mode"]:
+            device["grid"] = "on"  # not yet reported to HA
+        if call.domain == "switch":
+            device["grid"] = "on" if call.service == "turn_on" else "off"
+        await handler(call)
+        if call.domain == "homeassistant" and entity == CONTROLS["grid_charge"]:
+            hass.states.async_set(entity, device["grid"])
+
+    for domain, service in (("select", "select_option"), ("switch", "turn_on"),
+                            ("switch", "turn_off"), ("homeassistant", "update_entity")):
+        hass.services.async_register(domain, service, inverter)
+    assert await c._cleanup()
+    assert device["grid"] == "off"
+    mode_call = calls.index(("select", "select_option",
+                             {"entity_id": CONTROLS["mode"], "option": MSC}))
+    assert ("switch", "turn_off", {"entity_id": CONTROLS["grid_charge"]}) in calls[mode_call:]
+
+
+async def test_off_report_during_dispatch_does_not_confirm(hass):
+    """#286 Sourcery: an 'off' reported before turn_off completed is no
+    confirmation; the refresh after the command must answer."""
+    c, calls, _ = make_controller(hass)
+
+    async def lost_off(call):
+        calls.append((call.domain, call.service, dict(call.data)))
+        if call.service == "turn_off":
+            # stale 'off' report lands while the command is dispatched; the
+            # command itself is lost and later refreshes stay silent
+            hass.states.async_set(CONTROLS["grid_charge"], "off")
+
+    hass.services.async_register("switch", "turn_off", lost_off)
+    hass.services.async_register("homeassistant", "update_entity", lost_off)
+    with pytest.raises(HuaweiControlError):
+        await c._grid_off_fresh(lambda: True)
+    assert c._grid_on_sent
+
+
 async def test_pause_plan_ends_on_grid_switch(hass):
     c, _, _ = make_controller(hass)
     c.last_mode = DYNAMIC

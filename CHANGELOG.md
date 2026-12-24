@@ -27,8 +27,9 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   erst nach einer danach gemeldeten Rückmeldung frei, auch nach einer
   fehlgeschlagenen Bereinigung. Nach einem Neustart von Opti gilt ein früheres
   Einschalten vorsorglich als ungeklärt. Wird Netzladen im selben Modus gesperrt,
-  gehen die Ladegrenzen zuerst auf 0 W. Jede Pause prüft den Schalter nach dem
-  Moduswechsel erneut und meldet nur Erfolg, wenn alle sechs Pausenziele zugleich
+  gehen die Ladegrenzen zuerst auf 0 W. Nur eine Rückmeldung, die nach dem
+  abgeschlossenen Ausschaltbefehl kommt, zählt. Wechselt eine Pause den Modus,
+  schaltet Opti den Schalter danach frisch aus und meldet nur Erfolg, wenn alle sechs Pausenziele zugleich
   stimmen. Weicht eine bestätigte Grenze während eines Wechsels fremd ab, bricht
   Opti in die Pause ab, statt sie neu zu setzen. Das gilt für alle Huawei-Anlagen.
 - **Unbekannte Entscheidung in „nur Laden“ lädt nur aus PV.** Verdeckt ein

@@ -340,8 +340,11 @@ class HuaweiController:
         """
         entity_id = self.controls["grid_charge"]
         for _ in range(2):
-            sent = dt_util.utcnow()
             await self._call("switch", "turn_off", {"entity_id": entity_id}, current)
+            # Baseline after the blocking turn_off: a report from before or
+            # during dispatch is no evidence; the refresh below must answer
+            # (#286 Sourcery review).
+            sent = dt_util.utcnow()
             await self._call("homeassistant", "update_entity", {"entity_id": entity_id}, current)
             for _ in range(15):
                 self._guard(current)
@@ -374,10 +377,12 @@ class HuaweiController:
         except Exception as err:
             failures.append(err)
         if not failures:
+            mode_changed = not self._matches("mode", MSC)
             await self._set("mode", MSC, current)
-            # Huawei may change the grid switch with the mode; check it again
-            # and verify every pause target together (#286 review R3).
-            if self._grid_on_sent:
+            # Huawei may change the grid switch with the mode and HA may still
+            # show the old 'off'; after a mode change confirm 'off' freshly and
+            # verify every pause target together (#286 review R3, Sourcery).
+            if self._grid_on_sent or mode_changed:
                 await self._grid_off_fresh(current)
             else:
                 await self._set("grid_charge", "off", current)

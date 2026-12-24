@@ -6998,6 +6998,38 @@ async def test_standby_reserve_without_plan_or_with_zero_setting_keeps_strategy(
     assert data["standby_reserve"]["status"] == "disabled"
 
 
+async def test_standby_reserve_recharges_a_drained_battery_despite_minsoc(coordinator, hass):
+    """#291: below the reserve a short grid charge keeps the inverter awake."""
+    from custom_components.opti_akku.engine import Evaluation
+
+    set_peak_rank_control(coordinator, hass, enabled=False)
+    coordinator.settings["input_number.minsoc"] = 10
+
+    def drained(soc):
+        base = standby_evaluation("Akku nur Laden", soc=soc)
+        return Evaluation({**base.states, "input_number.minsoc": 10}, {}, "Akku nur Laden",
+                          "MinSOC-Schutz", {}, decision_id="minimum_soc")
+
+    for soc in (2, 4):  # Starts below the reserve and continues above it.
+        data = await run_standby_cycle(coordinator, drained(soc))
+        assert coordinator.device.async_apply.await_args.args[0] == data["mode"] == "Akku Netzladen"
+        assert data["decision_id"] == "standby_charge"
+        assert data["standby_reserve"]["status"] == "charging"
+        assert data["standby_reserve"]["controls_battery"] is True
+        assert data["engine_base_mode"] == "Akku nur Laden"
+    # The strategy's grid charge hysteresis must not see the maintenance charge.
+    coordinator.data = data
+    evaluated = drained(5)
+    with (
+        patch.object(coordinator.engine, "evaluate", return_value=evaluated) as evaluate,
+        patch("custom_components.opti_akku.coordinator.next_grid_charge", return_value=dict(STANDBY_PLAN)),
+    ):
+        data = await coordinator._async_update_data()
+    assert evaluate.call_args.args[0]["input_select.akkusteuerung_modus"] == "Akku nur Laden"
+    assert (data["mode"], data["decision_id"]) == ("Akku nur Laden", "minimum_soc")
+    assert coordinator._standby_charging is False
+
+
 async def test_standby_reserve_failure_keeps_the_strategy_decision(coordinator, hass):
     set_peak_rank_control(coordinator, hass, enabled=False)
     coordinator.settings["input_number.minsoc"] = 0

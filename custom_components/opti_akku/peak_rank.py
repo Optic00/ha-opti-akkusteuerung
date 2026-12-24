@@ -210,6 +210,57 @@ def _peaks_from_own_slot(slots: Sequence[Slot], view: Sequence[int], index: int,
     return peaks, percentile
 
 
+def _window_minimum(slots: Sequence[Slot], view: Sequence[int], index: int, own_peaks: set[int], *,
+                    spread: float, model: BatteryModel) -> float | None:
+    """Lowest price of the charging window seen from ``index`` (``min_preis_vor_peak_ct``).
+
+    Only remaining non-peak slots before the next peak that pays off against
+    the low before it (issue #276). ``None``: no window, as in the template.
+    """
+    before_peak: list[float] = []
+    forward: float | None = None
+    for i in view:
+        # Expired slots still count for the peak average, not the price window.
+        if slots[i][1] <= slots[index][0]:
+            continue
+        if i in own_peaks:
+            # Issue #276, as the template: only a peak that pays off
+            # against the low reachable before it ends the window.
+            if (not model.economics_valid or forward is None
+                    or slots[i][2] >= _economic_floor(forward, spread, model)):
+                break
+        else:
+            before_peak.append(slots[i][2])
+        forward = slots[i][2] if forward is None else min(forward, slots[i][2])
+    return round(min(before_peak), 2) if before_peak else None
+
+
+def _below_feed_in(slots: Sequence[Slot], first: int, end: datetime, before: datetime, timezone: tzinfo, *,
+                   feed_in: float, spread: float, surcharge: float, model: BatteryModel) -> int | None:
+    """First slot starting before ``before`` in which decisions.yaml charges below the feed-in tariff.
+
+    That branch needs no peak ahead, but it waits for the charging window: the
+    price may exceed the lowest one before the next worthwhile peak by the
+    entry band only (issue #287).
+    """
+    prices = [slot[2] for slot in slots]
+    for index in range(first, len(slots)):
+        if slots[index][0] >= before:
+            return None
+        if slots[index][2] >= feed_in:
+            continue
+        hour = _hour_start(slots[index][0], timezone)
+        view = [i for i in range(len(slots)) if hour <= slots[i][0] < end]
+        minimum = None
+        if view:
+            own_peaks, _percentile_peaks = _peaks_from_own_slot(
+                slots, view, index, prices=prices, surcharge=surcharge, spread=spread, model=model)
+            minimum = _window_minimum(slots, view, index, own_peaks, spread=spread, model=model)
+        if minimum is None or slots[index][2] <= minimum + WINDOW_BAND_CT:
+            return index
+    return None
+
+
 def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, timezone: tzinfo, *,
             grid: bool, spread: float, feed_in: float, maxsoc: float,
             surcharge: float, charging: bool, model: BatteryModel,
@@ -239,21 +290,6 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
         own_peaks, own_percentile = _peaks_from_own_slot(
             slots, view, index, prices=all_prices, surcharge=surcharge, spread=spread, model=model)
         future_peaks = {i for i in view if i in own_peaks}
-        before_peak: list[float] = []
-        forward: float | None = None
-        for i in view:
-            # Expired slots still count for the peak average, not the price window.
-            if slots[i][1] <= slots[index][0]:
-                continue
-            if i in own_peaks:
-                # Issue #276, as the template: only a peak that pays off
-                # against the low reachable before it ends the window.
-                if (not model.economics_valid or forward is None
-                        or slots[i][2] >= _economic_floor(forward, spread, model)):
-                    break
-            else:
-                before_peak.append(slots[i][2])
-            forward = slots[i][2] if forward is None else min(forward, slots[i][2])
         # Spread average over percentile peaks, as the template; economic
         # peaks only when there is none (issue #231).
         spread_peaks = [i for i in view if i in future_peaks and i in own_percentile]
@@ -271,7 +307,7 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
         total = sum(w for _p, w in weights)
         future_average = round(sum(p * w for p, w in weights) / total, 2) if total > 0 else None
         kind = _grid_charge_possible(
-            price=price, minimum=round(min(before_peak), 2) if before_peak else None,
+            price=price, minimum=_window_minimum(slots, view, index, own_peaks, spread=spread, model=model),
             average=round(sum(ahead) / len(ahead), 2) if ahead else None,
             spread=spread, feed_in=feed_in, maxsoc=maxsoc,
             # Heutige Messwerte belegen weder SoC noch Reserve/Score dieses Slots.

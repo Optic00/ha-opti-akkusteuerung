@@ -10,6 +10,37 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **Huawei schaltet in „nur PV“-Entscheidungen das Netzladen nicht mehr frei (#283).**
+  Mit der Option „Netzladen im Eigenverbrauch für zusätzliche AC-Erzeuger
+  zulassen“ schaltete die Huawei-Steuerung den Netzladen-Schalter auch dann ein,
+  wenn die Strategie nur aus PV-Überschuss laden wollte: Peak-Leiter L1/L2/L3,
+  Extrempreis-Halten, Balancing auf PV (Dynamisch und „nur Laden“),
+  Balancing-Haltefenster, Rang-Halten, ehrgeiziges Vorladen im Halten, EV-Sperre
+  (auch wenn sie einen Entladewunsch in „nur Laden“ umwandelt), EV-Vorrang und
+  EV-Vorbereitung. Dort bleibt der Schalter jetzt aus. Ob der Wechselrichter mit
+  eingeschaltetem Schalter tatsächlich Netzstrom zieht, ist noch nicht an einer
+  Anlage geprüft. Ohne die Option (Standard) ändert sich an dieser Auswahl
+  nichts, und das Signal selbst ändert bei SMA nichts.
+- **Huawei bestätigt das Ausschalten des Netzladens frisch.** Ist ein gesendetes
+  Einschalten (auch aus „Netzladen“ oder „schnell Laden“) noch nicht bestätigt,
+  sendet Opti beim nächsten Ausschalten den Befehl trotzdem und gibt Ladegrenzen
+  erst nach einer danach gemeldeten Rückmeldung frei, auch nach einer
+  fehlgeschlagenen Bereinigung. Nach einem Neustart von Opti gilt ein früheres
+  Einschalten vorsorglich als ungeklärt. Wird Netzladen im selben Modus gesperrt,
+  gehen die Ladegrenzen zuerst auf 0 W. Nur eine Rückmeldung, die nach dem
+  abgeschlossenen Ausschaltbefehl kommt, zählt. Wechselt eine Pause den Modus,
+  schaltet Opti den Schalter danach frisch aus und meldet nur Erfolg, wenn alle sechs Pausenziele zugleich
+  stimmen. Weicht eine bestätigte Grenze während eines Wechsels fremd ab, bricht
+  Opti in die Pause ab, statt sie neu zu setzen. Das gilt für alle Huawei-Anlagen.
+- **Unbekannte Entscheidung in „nur Laden“ lädt nur aus PV.** Verdeckt ein
+  Template-Fehler die Entscheidung, gilt in „nur Laden“ wie schon in „Dynamisch“
+  keine Mindestladeleistung mehr, damit ein verdecktes Balancing-Haltefenster
+  nicht aus dem Netz lädt. Das betrifft auch SMA.
+- **Huawei: „Akku schnell Entladen“ wird bei höherer Zellspannungsstufe nicht
+  mehr verworfen.** Huawei setzt die Ladegrenze in diesem Modus auf 0 W, eine
+  strengere Drosselstufe während des Schreibens bricht ihn deshalb nicht mehr ab
+  (Rest aus #282). Bei SMA bleibt es beim Abbruch, weil der Einstieg ein
+  Ladefenster schreibt.
 - **Winter-Tor lädt an sonnigen Wintertagen nicht mehr bis maxsoc vor (#289).**
   Der lange Nachthorizont im Winter (#257) gilt nur noch bis Sonnentag-Score 2.
   Ab Score 3 gelten auch im Winter die normalen Score-Regeln, dieselbe Grenze

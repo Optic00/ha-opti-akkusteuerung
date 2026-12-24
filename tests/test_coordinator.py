@@ -21,6 +21,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.opti_akku.coordinator import OptiCoordinator, _percent, validate_setting
 from custom_components.opti_akku.engine import StrategyEngine
+from custom_components.opti_akku.device import PV_SURPLUS_ONLY
 from custom_components.opti_akku.shadow import ShadowRecorder
 
 
@@ -2365,6 +2366,7 @@ async def test_active_hold_never_inherits_force_charge_or_discharge_minima(
     assert data["arbitrage_estimate"]["hold_status"] == "holding"
     params = coordinator.device.async_apply.await_args.args[1]
     assert params["min_charge_w"] == 0
+    assert params.get(PV_SURPLUS_ONLY) == 1  # #283: no Huawei grid charge
     assert params["min_discharge_w"] == 0
 
 
@@ -3417,6 +3419,7 @@ async def test_ev_preparation_caps_pv_charge_and_never_sets_force_minima(coordin
     params=coordinator.device.async_apply.await_args.args[1]
     assert params['charge_power_w']==700
     assert params['min_charge_w']==0
+    assert params.get(PV_SURPLUS_ONLY)==1  # #283: no Huawei grid charge
     assert params['min_discharge_w']==0
     assert data['reason_details']=={'decision_id':'ev_preparation','engine_mode':'Akku nur Laden',
                                     'charge_power_limits':['Auto-Vorbereitung: nur PV-Überschuss vor dem Akku']}
@@ -3441,6 +3444,7 @@ async def test_ev_priority_preserves_pv_charge_power_without_grid_minimum(coordi
     mode, params, _ = coordinator.device.async_apply.await_args.args
     assert mode == "Akku nur Laden"
     assert params["min_charge_w"] == 0
+    assert params.get(PV_SURPLUS_ONLY) == 1  # #283: no Huawei grid charge
     assert params["charge_power_w"] == result.states["sensor.opti_charge_power_w"] > 0
 
 
@@ -4587,6 +4591,7 @@ async def test_peak_rank_control_blocks_the_l1_l2_discharge(coordinator, hass, d
     command, params = coordinator.device.async_apply.await_args.args[:2]
     assert command == data["mode"] == held_mode
     assert params["min_charge_w"] == 0 and params["min_discharge_w"] == 0
+    assert params.get(PV_SURPLUS_ONLY) == 1  # #283: no Huawei grid charge
     assert data["decision_id"] == data["reason_details"]["decision_id"] == "peak_rank_hold"
     assert data["reason"] == PEAK_HOLD_REASON
     assert data["engine_base_mode"] == mode
@@ -5304,6 +5309,71 @@ async def test_balancing_hold_never_forces_minimum_grid_charge(
     assert params["min_charge_w"] == expected
     note = "Balancing-Haltefenster: kein Mindestladen aus dem Netz"
     assert (note in data["reason_details"]["charge_power_limits"]) == (expected == 0)
+
+
+@pytest.mark.parametrize("manual_mode, decision_id, engine_mode, pv_only, no_minimum", [
+    (None, "peak_l1", "Akku Dynamisch", True, True),
+    (None, "peak_l2", "Akku Dynamisch", True, True),
+    (None, "unknown", "Akku Dynamisch", True, True),
+    # A template error can hide the balancing hold window (#286 review).
+    (None, "unknown", "Akku nur Laden", True, True),
+    (None, "balancing_pv", "Akku Dynamisch", True, True),
+    # PV balancing in 'nur Laden' keeps the documented SMA minimum (#286 review).
+    (None, "balancing_pv", "Akku nur Laden", True, False),
+    (None, "balancing_hold", "Akku nur Laden", True, True),
+    # Holds before a peak and the EV lock (decision 21.12.2026): flag only.
+    (None, "peak_l3", "Akku nur Laden", True, False),
+    (None, "extreme_peak_hold", "Akku nur Laden", True, False),
+    (None, "ev_lock", "Akku nur Laden", True, False),
+    (None, "peak_l4", "Akku nur Laden", False, False),
+    (None, "below_target", "Akku Dynamisch", False, False),
+    (None, "below_target", "Akku nur Laden", False, False),
+    ("Akku Dynamisch", "peak_l1", "Akku Dynamisch", False, False),
+    ("Akku nur Laden", "unknown", "Akku nur Laden", False, False),
+])
+async def test_pv_surplus_only_decisions_flag_the_command(
+    coordinator, hass, manual_mode, decision_id, engine_mode, pv_only, no_minimum
+):
+    """#283: decisions that only charge from PV surplus say so to the device.
+
+    Huawei uses the flag to keep grid charging in self-consumption off.
+    """
+    from custom_components.opti_akku.engine import Evaluation
+
+    coordinator.settings["input_boolean.akku_opti_automatik"] = True
+    coordinator.settings["input_number.akkusteuerung_min_ladestaerke"] = 500
+    coordinator.manual_mode = manual_mode
+    coordinator.write_enabled = True
+    evaluation = Evaluation(
+        {**active_hold_evaluation().states, "sensor.opti_soc": 60},
+        {}, engine_mode, "Test", {}, decision_id=decision_id)
+    with patch.object(coordinator.engine, "evaluate", return_value=evaluation):
+        data = await coordinator._async_update_data()
+    assert data["mode"] == engine_mode
+    params = coordinator.device.async_apply.await_args.args[1]
+    assert (params.get(PV_SURPLUS_ONLY) == 1) is pv_only
+    assert (params["min_charge_w"] == 0) is no_minimum
+
+
+@pytest.mark.parametrize("requested, pv_only", [
+    ("Akku schnell Entladen", True), ("Akku nur Entladen", True), ("Akku Dynamisch", False)])
+async def test_ev_lock_safety_conversion_flags_pv_only(coordinator, hass, requested, pv_only):
+    """#283: a discharge request the EV lock turns into 'nur Laden' never grid charges."""
+    from custom_components.opti_akku.engine import Evaluation
+
+    coordinator.settings["input_boolean.akku_opti_automatik"] = True
+    coordinator.settings["input_boolean.opti_ev_akku_pause"] = True
+    coordinator.manual_mode = requested
+    coordinator.write_enabled = True
+    evaluation = Evaluation(
+        {**active_hold_evaluation().states, "sensor.opti_soc": 60,
+         "binary_sensor.opti_ev_schnellladung": "on"},
+        {}, "Akku Dynamisch", "Test", {}, decision_id="below_target")
+    with patch.object(coordinator.engine, "evaluate", return_value=evaluation):
+        data = await coordinator._async_update_data()
+    assert data["mode"] == "Akku nur Laden"
+    params = coordinator.device.async_apply.await_args.args[1]
+    assert (params.get(PV_SURPLUS_ONLY) == 1) is pv_only
 
 
 async def _real_sma(hass, entry):
@@ -6908,6 +6978,7 @@ async def test_standby_reserve_holds_the_battery_until_planned_grid_charge(coord
     assert command == data["mode"] == "Akku nur Laden"
     # A discharge lock, never a grid import.
     assert params["min_charge_w"] == 0 and params["min_discharge_w"] == 0
+    assert params.get(PV_SURPLUS_ONLY) == 1  # #283: no Huawei grid charge
     assert data["decision_id"] == "standby_reserve"
     assert data["reason"].startswith("Standby-Reserve (3 %, Netzladen ab ")
     assert data["engine_base_mode"] == "Akku Dynamisch"
@@ -7016,6 +7087,7 @@ async def test_ambitious_precharge_hold_and_standby_window(coordinator, hass):
     command, params = coordinator.device.async_apply.await_args.args[:2]
     assert command == "Akku nur Laden"
     assert params["min_charge_w"] == 0 and params["min_discharge_w"] == 0
+    assert params.get(PV_SURPLUS_ONLY) == 1  # #283: no Huawei grid charge
     # The engine continues from its own mode, not from the hold.
     assert data["engine_base_mode"] == "Akku Dynamisch"
     assert coordinator._ambitious_charging is False

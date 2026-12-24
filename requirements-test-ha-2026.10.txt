@@ -10,3 +10,6 @@ PyYAML==6.0.3
 ruff==0.17.6
 # HA Modbus imports its legacy client during collection, before dependency setup.
 pymodbus==3.16.2
+# Bluetooth test fixtures patch habluetooth.util.recover_adapter, gone in 10.x;
+# pin HA's own constraint for this release (package_constraints.txt).
+habluetooth==7.1.2

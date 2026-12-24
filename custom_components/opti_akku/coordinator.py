@@ -42,7 +42,7 @@ from .battery_model import BatteryModel
 from . import cell_voltage_throttle
 from .charge_curve import HYSTERESIS_POINTS, ChargeCurveError, active_points, curve_limit, parse_curve
 from .command_evidence import build_command_evidence
-from .device import PendingCommandError, DeviceAdapter, StaleCommandError
+from .device import PV_SURPLUS_ONLY, PendingCommandError, DeviceAdapter, StaleCommandError
 from .engine import Evaluation
 from .const import (
     CYCLE_FAILURE_CLEAR_SECONDS,
@@ -1555,11 +1555,17 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             charge_power_limits.append(curve[1])
         if (cell_limit := self._cell_throttle_limit(result.states)) is not None:
             charge_power_limits.append(cell_limit[1])
+        def pv_surplus_only() -> None:
+            # Charge only from PV surplus: no minimum charge power, and the
+            # device keeps any other grid charging path closed (#283).
+            params["min_charge_w"] = 0
+            params[PV_SURPLUS_ONLY] = 1.0
+
         if (arbitrage_hold.get("hold_controls_battery")
                 or result.decision_id in (PEAK_RANK_HOLD_DECISION, STANDBY_RESERVE_DECISION)
                 or (result.decision_id == ambitious_precharge.DECISION
                     and mode == ambitious_precharge.HOLD_MODE)):
-            params["min_charge_w"] = 0
+            pv_surplus_only()
             params["min_discharge_w"] = 0
         if pv_peak_release_applies(result, mode, self.manual_mode, self.strategy_enabled):
             # Arbitrage hold and EV preparation switch a 'nur Entladen' preview to a
@@ -1572,25 +1578,46 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Peak discharge only opens charging for PV surplus; a minimum
             # charge power would pull expensive grid power instead. A template
             # error hides the branch ("unknown"), so treat it the same way.
-            params["min_charge_w"] = 0
+            pv_surplus_only()
             charge_power_limits.append("Preisspitze: Laden nur aus PV-Überschuss")
         if (self.manual_mode is None and mode == "Akku Dynamisch"
                 and result.decision_id == "balancing_pv"):
             # Overdue PV balancing in an expensive slot (#277): charge only
             # from PV surplus, never pull expensive grid power for the cycle.
-            params["min_charge_w"] = 0
+            pv_surplus_only()
             charge_power_limits.append("Balancing im teuren Slot: Laden nur aus PV-Überschuss")
+        if (self.manual_mode is None and mode == "Akku nur Laden"
+                and result.decision_id == "balancing_pv"):
+            # PV balancing (#283 review): no grid charging path on devices that
+            # cannot tell further AC surplus from grid power. A configured
+            # minimum charge power stays, as documented for this branch.
+            params[PV_SURPLUS_ONLY] = 1.0
+        if ((self.manual_mode is None and mode == "Akku nur Laden"
+                and result.decision_id in ("peak_l3", "extreme_peak_hold", "ev_lock"))
+                or (mode == "Akku nur Laden"
+                    and requested in ("Akku schnell Entladen", "Akku nur Entladen"))):
+            # Holds before an expensive peak and the EV discharge lock
+            # (including a discharge request the EV lock turned into 'nur
+            # Laden') never open a grid charging path (#283, decision
+            # 21.12.2026). The SMA minimum charge power is unchanged.
+            params[PV_SURPLUS_ONLY] = 1.0
+        if (self.manual_mode is None and mode == "Akku nur Laden"
+                and result.decision_id == "unknown"):
+            # A template error hides the branch, possibly the balancing hold
+            # window; treat it as conservatively as the Dynamic case.
+            pv_surplus_only()
+            charge_power_limits.append("Entscheidung unbekannt: Laden nur aus PV-Überschuss")
         if self.manual_mode is None and result.decision_id == "balancing_hold":
-            params["min_charge_w"] = 0
+            pv_surplus_only()
             charge_power_limits.append("Balancing-Haltefenster: kein Mindestladen aus dem Netz")
         if ev_cfg.get("enabled") is True and self.strategy_enabled and self.manual_mode is None:
             # This feature never imposes minimum export/discharge or minimum
             # charging that could pull power from the grid.
             params["min_discharge_w"] = 0
             if result.decision_id == "ev_priority":
-                params["min_charge_w"] = 0
+                pv_surplus_only()
             if ev_report.get("status") == "preparing" and safety_reason is None:
-                params["min_charge_w"] = 0
+                pv_surplus_only()
                 params["charge_power_w"] = min(params["charge_power_w"], ev_report.get("surplus_before_battery_w", 0))
                 charge_power_limits.append("Auto-Vorbereitung: nur PV-Überschuss vor dem Akku")
         # Rewrite early only for a change of the effective register values,
@@ -1700,8 +1727,13 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if fresh_hold is not None:
                         seen_cell_hold.append(fresh_hold)
                     # Pause and discharge do not charge; their charge fields
-                    # are filled anyway and must not supersede them.
-                    if (mode not in ("Akku Pause", "Akku nur Entladen")
+                    # are filled anyway and must not supersede them. Fast
+                    # discharge only where the device writes no charge window
+                    # for it (SMA opens one on entry, #286 review).
+                    if (mode not in ("Akku Pause", "Akku nur Entladen", *(
+                            ("Akku schnell Entladen",)
+                            if getattr(type(self.device), "FAST_DISCHARGE_CHARGE_FREE", False) is True
+                            else ()))
                             and cell_voltage_throttle.stricter(fresh_limit, params)):
                         return False
                     # A PV forecast (also one only configured for the demand

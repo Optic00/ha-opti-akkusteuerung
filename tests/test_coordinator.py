@@ -2017,6 +2017,62 @@ async def test_manual_without_strategy_preserves_ev_lock_and_release_delay(hass,
         await coordinator.async_stop()
 
 
+@pytest.mark.parametrize("broken", [
+    {"binary_sensor.ev_smart_cost": "unavailable"},
+    {"select.ev": "unavailable"},
+    {"binary_sensor.ev": "unknown"},
+])
+async def test_manual_with_strategy_locks_discharge_on_missing_ev_source(coordinator, hass, broken):
+    """Documented: manual discharge stays locked while a configured EV source is missing."""
+    for entity, value in {"select.ev": "smart", "binary_sensor.ev": "on",
+                          "binary_sensor.ev_smart_cost": "off"}.items():
+        hass.states.async_set(entity, value)
+    hass.states.async_set("sensor.house", "800", {"unit_of_measurement": "W"})
+    hass.config_entries.async_update_entry(coordinator.entry, options={**coordinator.entry.options, "sources": {
+        "ev1_mode": "select.ev", "ev1_charging": "binary_sensor.ev",
+        "ev1_smart_cost": "binary_sensor.ev_smart_cost", "house_consumption": "sensor.house"}})
+    coordinator.settings.update({"input_boolean.akku_opti_automatik": True,
+                                 "input_boolean.opti_ev_akku_pause": True})
+    assert coordinator.strategy_enabled
+    coordinator.manual_mode = "Akku schnell Entladen"
+    # PV charging without active smart cost does not lock.
+    assert (await coordinator._async_update_data())["mode"] == "Akku schnell Entladen"
+
+    healthy = {entity: hass.states.get(entity).state for entity in broken}
+    for entity, value in broken.items():
+        hass.states.async_set(entity, value)
+    with patch.object(coordinator, "_schedule_routine_save") as save:
+        data = await coordinator._async_update_data()
+    assert save.call_args.kwargs["force"] is True  # a crash must not lose the lock
+    assert data["mode"] == "Akku nur Laden"
+    assert data["reason"] == "EV-Ladung sperrt die Entladung des Hausakkus"
+    # The automatic rule is unchanged: missing data alone starts no lock there.
+    assert data["states"]["binary_sensor.opti_ev_schnellladung"] == "off"
+    coordinator.manual_mode = None
+    assert "EV" not in (await coordinator._async_update_data())["reason"]
+
+    # Released only after five minutes of valid data.
+    coordinator.manual_mode = "Akku schnell Entladen"
+    for entity, value in healthy.items():
+        hass.states.async_set(entity, value)
+    assert (await coordinator._async_update_data())["mode"] == "Akku nur Laden"
+    coordinator._manual_ev_clear_since -= timedelta(seconds=300)
+    assert (await coordinator._async_update_data())["mode"] == "Akku schnell Entladen"
+
+
+async def test_manual_with_strategy_ignores_ev_lock_without_ev_source(coordinator, hass):
+    hass.states.async_set("sensor.house", "800", {"unit_of_measurement": "W"})
+    hass.config_entries.async_update_entry(coordinator.entry, options={
+        **coordinator.entry.options, "sources": {"house_consumption": "sensor.house"}})
+    coordinator.settings.update({"input_boolean.akku_opti_automatik": True,
+                                 "input_boolean.opti_ev_akku_pause": True})
+    coordinator.manual_mode = "Akku schnell Entladen"
+    # Nor does a lock restored from observation mode or a removed source.
+    coordinator._manual_ev_latched = True
+    assert (await coordinator._async_update_data())["mode"] == "Akku schnell Entladen"
+    assert not coordinator._manual_ev_latched
+
+
 async def test_invalid_plant_options_are_diagnosed_without_profile_exception(coordinator, hass):
     hass.config_entries.async_update_entry(coordinator.entry, options={**coordinator.entry.options,
         "plant_mode": "balance", "plant_meter_confirmed": True, "forecast_min_load_w": 5001})
@@ -2424,6 +2480,36 @@ async def test_safety_pause_reports_priority_over_active_hold(coordinator, hass)
     assert coordinator.device.async_apply.await_args.args[0] == "Akku nur Entladen"
 
 
+async def test_active_hold_at_max_soc_pauses_and_releases_to_engine_mode(coordinator, hass):
+    hass.config_entries.async_update_entry(
+        coordinator.entry,
+        options={
+            **coordinator.entry.options,
+            "arbitrage_estimate": active_hold_options(),
+            "demand_forecast": {"enabled": True, "sources": {}},
+        },
+    )
+    coordinator.settings["input_boolean.akku_opti_automatik"] = True
+    coordinator.write_enabled = True
+    coordinator.async_set_updated_data(
+        {"arbitrage_estimate": {**active_hold_report(dt_util.utcnow()), "terminal_value_current_soc": 95}}
+    )
+    full = active_hold_evaluation()
+    full.states["sensor.opti_soc"] = 95
+    with patch.object(coordinator.engine, "evaluate", return_value=full):
+        data = await coordinator._async_update_data()
+    assert (data["mode"], data["decision_id"]) == ("Akku Pause", "arbitrage_hold")
+    assert data["arbitrage_estimate"]["hold_status"] == "holding"
+    assert coordinator.device.async_apply.await_args.args[0] == "Akku Pause"
+
+    # The engine continues from its own L2 mode, not from the hold's pause.
+    coordinator.async_set_updated_data(data)
+    with patch.object(coordinator.engine, "evaluate",
+                      return_value=active_hold_evaluation(price=40)) as evaluate:
+        await coordinator._async_update_data()
+    assert evaluate.call_args.args[0]["input_select.akkusteuerung_modus"] == "Akku nur Entladen"
+
+
 async def test_active_hold_failure_retains_engine_decision(coordinator, hass):
     hass.config_entries.async_update_entry(
         coordinator.entry,
@@ -2450,15 +2536,18 @@ async def test_active_hold_failure_retains_engine_decision(coordinator, hass):
 
 
 @pytest.mark.parametrize(
-    ("previous_decision", "previous_mode", "expected_previous_mode"),
+    ("previous_decision", "previous_mode", "hold_status", "expected_previous_mode"),
     [
-        ("arbitrage_hold", "Akku nur Laden", "Akku nur Entladen"),
-        ("arbitrage_hold", "Akku Pause", "Akku Pause"),
-        ("ev_prepare", "Akku nur Laden", "Akku nur Laden"),
+        ("arbitrage_hold", "Akku nur Laden", "holding", "Akku nur Entladen"),
+        # At Max SoC the hold itself pauses.
+        ("arbitrage_hold", "Akku Pause", "holding", "Akku nur Entladen"),
+        # A safety pause in the same cycle stays visible.
+        ("arbitrage_hold", "Akku Pause", "higher_priority", "Akku Pause"),
+        ("ev_prepare", "Akku nur Laden", "higher_priority", "Akku nur Laden"),
     ],
 )
 async def test_only_active_hold_hides_policy_mode_from_engine_feedback(
-    coordinator, previous_decision, previous_mode, expected_previous_mode
+    coordinator, previous_decision, previous_mode, hold_status, expected_previous_mode
 ):
     coordinator.settings["input_boolean.akku_opti_automatik"] = True
     coordinator.async_set_updated_data(
@@ -2466,6 +2555,8 @@ async def test_only_active_hold_hides_policy_mode_from_engine_feedback(
             "mode": previous_mode,
             "decision_id": previous_decision,
             "engine_base_mode": "Akku nur Entladen",
+            "engine_requested_mode": previous_mode,
+            "arbitrage_estimate": {"hold_status": hold_status},
         }
     )
     with patch.object(
@@ -7027,6 +7118,22 @@ def set_ambitious_precharge(coordinator, hass, option=AMBITIOUS_OPTION):
     hass.config_entries.async_update_entry(coordinator.entry, options=options)
     coordinator.settings["input_boolean.opti_prognose_netzladen"] = True
     coordinator.settings["input_number.opti_standby_reserve_soc"] = 0
+
+
+@pytest.mark.parametrize("maximum,balancing,expected", [
+    (95, "off", "Akku nur Laden"), (90, "off", "Akku Pause"), (90, "on", "Akku nur Laden"),
+])
+async def test_ambitious_hold_keeps_max_soc(coordinator, hass, maximum, balancing, expected):
+    set_ambitious_precharge(coordinator, hass)
+    coordinator.settings["input_number.maxsoc"] = maximum
+    evaluation = standby_evaluation(soc=90)
+    evaluation.states["binary_sensor.opti_balancing_haltefenster_aktiv"] = balancing
+    coordinator.device.async_read.return_value = {
+        **coordinator.device.async_read.return_value, "sensor.opti_soc": 90}
+    data, _ = await run_ambitious_cycle(
+        coordinator, evaluation, {**AMBITIOUS_PLAN, "action": "hold", "target_soc": 90.0})
+    assert data["decision_id"] == "ambitious_precharge"
+    assert data["mode"] == expected
 
 
 async def run_ambitious_cycle(coordinator, evaluation, plan=AMBITIOUS_PLAN, price_ok=True, **patches):

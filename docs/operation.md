@@ -290,6 +290,11 @@ Entladesperre dort Vorrang. Die Schutzregeln der manuellen Modi gelten separat w
 Der Schutz im Halteband hat wie die harte MinSOC-Regel Vorrang vor der
 PV-Vorbereitung fürs Auto. Dadurch kann der Hausakku während einer Autoladung
 Solarüberschuss aufnehmen, bis die Freigabegrenze erreicht ist.
+Ab `maxsoc` folgt statt „Akku nur Laden“ eine Pause, damit der Entladeschutz den
+Akku nicht darüber hinaus lädt. Unter `maxsoc` lädt er wieder; die Hysterese des
+Ladedeckels gilt hier nicht, weil der Akku sonst bei engem Min-/Max-Bereich in
+der Pause festhinge. Das gilt auch für die Zellspannungs-Reserve. Fälliges
+PV-Balancing und das Balancing-Haltefenster dürfen weiter über `maxsoc` laden.
 
 Optional ergänzt eine Zellspannungs-Reserve den MinSOC-Schutz, weil der SoC unten
 um mehrere Prozentpunkte driften kann und das BMS bei etwa 2,8 V Zellspannung
@@ -410,7 +415,8 @@ erkannten Ladevorgangs in einem dieser Modi oder meldet
 die Quellintegration ihn als unbekannt oder nicht verfügbar, gilt der Ladepunkt
 als unverfügbar. Die Automatik hält dann eine
 bereits aktive Sperre; in manueller Betriebsart wird die Entladung
-vorsorglich gesperrt.
+vorsorglich gesperrt, bis die Quellen fünf Minuten lang gültig sind und keine
+Schnellladung melden. Das gilt mit und ohne eingeschaltete Strategie.
 Die Modi `now` und das ältere `minpv` sperren bei aktivem Laden weiterhin
 unabhängig von der optionalen Smart-Cost-Quelle. Die neue evcc-Option
 `alwaysCharge` innerhalb von `smart` wird ohne eigene HA-Quelle nicht erkannt:

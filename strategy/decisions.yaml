@@ -216,7 +216,18 @@ strategy:
       - action: input_select.select_option
         decision_id: minimum_soc
         data:
-          option: Akku nur Laden
+          # Ab maxsoc bliebe mit 'nur Laden' das Laden darüber offen: dann Pause.
+          # Bewusst ohne Hysterese des Ladedeckels: Entladen ist hier gesperrt,
+          # eine gehaltene Pause käme bei engem Min-/Max-Bereich nicht mehr frei.
+          # PV-Balancing und Haltefenster dürfen weiterhin über maxsoc laden.
+          option: |-
+            {{ 'Akku Pause'
+               if has_value('sensor.opti_soc')
+                  and is_number(states('input_number.maxsoc'))
+                  and (states('sensor.opti_soc') | float) >= (states('input_number.maxsoc') | float)
+                  and not is_state('sensor.opti_balancing_watchdog', 'pv')
+                  and not is_state('binary_sensor.opti_balancing_haltefenster_aktiv', 'on')
+               else 'Akku nur Laden' }}
         target:
           entity_id: input_select.akkusteuerung_modus
     - alias: 'Netz-Balancing im MinSOC-Halteband: Laden statt Peak-Entladung'
@@ -245,7 +256,18 @@ strategy:
       - action: input_select.select_option
         decision_id: minimum_soc
         data:
-          option: Akku nur Laden
+          # Ab maxsoc bliebe mit 'nur Laden' das Laden darüber offen: dann Pause.
+          # Bewusst ohne Hysterese des Ladedeckels: Entladen ist hier gesperrt,
+          # eine gehaltene Pause käme bei engem Min-/Max-Bereich nicht mehr frei.
+          # PV-Balancing und Haltefenster dürfen weiterhin über maxsoc laden.
+          option: |-
+            {{ 'Akku Pause'
+               if has_value('sensor.opti_soc')
+                  and is_number(states('input_number.maxsoc'))
+                  and (states('sensor.opti_soc') | float) >= (states('input_number.maxsoc') | float)
+                  and not is_state('sensor.opti_balancing_watchdog', 'pv')
+                  and not is_state('binary_sensor.opti_balancing_haltefenster_aktiv', 'on')
+               else 'Akku nur Laden' }}
         target:
           entity_id: input_select.akkusteuerung_modus
     # Wie der spätere Haltezweig sperrt auch dieser die Entladung bei EV-Schnellladung

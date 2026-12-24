@@ -52,7 +52,6 @@ MSC = "maximise_self_consumption"
 TOU = "time_of_use_luna2000"
 TOU_PERIODS = "00:00-23:59/1234567/+"
 CHARGING = frozenset((GRID_CHARGE, FAST_CHARGE, CHARGE_02C))
-GRID_OFF_RETRY_SECONDS = 30
 
 
 class HuaweiControlError(DeviceError):
@@ -96,8 +95,6 @@ class HuaweiController:
         # Starts set: a previous controller (before a reload) may have sent
         # one, so the first 'off' needs fresh evidence (#286 review R3).
         self._grid_on_sent = True
-        # Last failed fresh 'off', to space out retries across transactions.
-        self._grid_off_failed_at: float | None = None
 
     def validate(self, *, check_states: bool = True) -> str:
         """Recheck ownership, availability, units, capabilities before every call."""
@@ -342,25 +339,6 @@ class HuaweiController:
         reported after this command (#286 review).
         """
         entity_id = self.controls["grid_charge"]
-        self._grid_off_backoff()
-        try:
-            await self._grid_off_attempts(entity_id, current)
-        except Exception:
-            self._grid_off_failed_at = time.monotonic()
-            raise
-
-    def _grid_off_backoff(self) -> None:
-        """Space out fresh 'off' retries after a failure (#286 review R3).
-
-        Positive limits stay blocked meanwhile: the 'off' step precedes them.
-        """
-        if (
-            self._grid_off_failed_at is not None
-            and time.monotonic() - self._grid_off_failed_at < GRID_OFF_RETRY_SECONDS
-        ):
-            raise PendingCommandError("Grid charge off retry waits after a failure")
-
-    async def _grid_off_attempts(self, entity_id: str, current: Callable[[], bool]) -> None:
         for _ in range(2):
             sent = dt_util.utcnow()
             await self._call("switch", "turn_off", {"entity_id": entity_id}, current)
@@ -370,7 +348,6 @@ class HuaweiController:
                 state = self._state("grid_charge")
                 if state.state.lower() == "off" and state.last_reported >= sent:
                     self._grid_on_sent = False
-                    self._grid_off_failed_at = None
                     return
                 await self._sleep(1)
         raise HuaweiControlError("Grid charge off not freshly confirmed")
@@ -404,20 +381,24 @@ class HuaweiController:
                 await self._grid_off_fresh(current)
             else:
                 await self._set("grid_charge", "off", current)
-            if not all(
-                self._matches(role, value)
-                for role, value in (
-                    ("charge_limit", 0.0),
-                    ("discharge_limit", 0.0),
-                    ("grid_limit", 0.0),
-                    ("grid_charge", "off"),
-                    ("mode", MSC),
-                    ("forced_status", "stopped"),
-                )
-            ):
+            if not self._pause_holds():
                 raise HuaweiControlError("Huawei pause targets changed during cleanup")
         if failures:
             raise HuaweiControlError("Huawei pause not fully confirmed") from failures[0]
+
+    def _pause_holds(self) -> bool:
+        """All six pause targets at once (#286 review R3/R4)."""
+        return all(
+            self._matches(role, value)
+            for role, value in (
+                ("charge_limit", 0.0),
+                ("discharge_limit", 0.0),
+                ("grid_limit", 0.0),
+                ("grid_charge", "off"),
+                ("mode", MSC),
+                ("forced_status", "stopped"),
+            )
+        )
 
     async def _cleanup(self) -> bool:
         if self._cleanup_at is not None and time.monotonic() - self._cleanup_at < 30:
@@ -469,6 +450,13 @@ class HuaweiController:
             self.last_mode != mode
             or self._state("mode").state != expected_mode
             or (mode != FAST_DISCHARGE and self._state("forced_status").state.lower() != "stopped")
+            # Grid charging allowed -> blocked within one mode: close it
+            # behind zero limits first, like any transition (#286 review R4).
+            or (
+                mode not in CHARGING
+                and "cutoff_soc" not in targets
+                and (self._grid_on_sent or self._state("grid_charge").state.lower() != "off")
+            )
         )
         steps = []
         if transitioning:
@@ -574,8 +562,6 @@ class HuaweiController:
                 and self._matches(role, value)
             ):
                 return
-            if self._fresh_off(role, value):
-                self._grid_off_backoff()
         if role in CONTROL_DOMAINS:
             domain = CONTROL_DOMAINS[role]
             data = {"entity_id": self.controls[role]}
@@ -638,7 +624,17 @@ class HuaweiController:
         for role, value in safe.items():
             # A confirmed bound that drifted is a foreign change, not a new
             # target: abort to cleanup instead of rewriting it (#286 review R3).
-            if role in self._expected and not self._matches(role, self._expected[role]):
+            own = (
+                self._pending is not None
+                and self._steps
+                and self._steps[0][0] == role
+                and self._matches(role, self._steps[0][1])
+            )
+            if own:
+                # The in-flight step of this transaction reported its value:
+                # that is the new confirmed bound, not a foreign change.
+                self._expected[role] = self._steps[0][1]
+            elif role in self._expected and not self._matches(role, self._expected[role]):
                 raise HuaweiControlError("Confirmed restriction changed during transaction")
             if role in self._expected and self._number(self._state(role).state) > value:
                 restrictions.append((role, value))
@@ -705,7 +701,9 @@ class HuaweiController:
                             "Continue with fresh inputs on next coordinator tick"
                         )
                 self._guard(current)
-                if any(not self._matches(role, value) for role, value in self._expected.items()):
+                if any(not self._matches(role, value) for role, value in self._expected.items()) or (
+                    mode == PAUSE and not self._pause_holds()
+                ):
                     raise HuaweiControlError("Final Huawei target verification failed")
                 self.last_mode = mode
                 self.last_write = dt_util.utcnow()
@@ -718,12 +716,6 @@ class HuaweiController:
             except PendingCommandError:
                 raise
             except BaseException as err:
-                if (
-                    self._steps
-                    and self._fresh_off(*self._steps[0])
-                    and not isinstance(err, (StaleCommandError, asyncio.CancelledError))
-                ):
-                    self._grid_off_failed_at = time.monotonic()
                 self.last_mode = None
                 clean = (
                     await self._cleanup() if self._touched or self.last_write is not None else True

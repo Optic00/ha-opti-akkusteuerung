@@ -267,6 +267,7 @@ def test_charge_limit_follows_the_strategy_charge_power(hass, mode, expected):
 def test_steady_mode_tightens_existing_limits_before_other_steps(hass):
     c, _, _ = make_controller(hass)
     c.last_mode = AUTO
+    c._grid_on_sent = False  # a fresh controller treats 'on' as unexplained
     targets = c._targets(AUTO, PARAMS)
     targets["charge_limit"] = 1000
     plan = c._plan(AUTO, targets)
@@ -525,18 +526,6 @@ async def test_failed_fresh_off_still_blocks_the_next_release(hass, silent_off):
     assert hass.states.get(CONTROLS["grid_charge"]).state == "off"
     broken["off"] = False
     c._cleanup_at = None
-    # R3: a retry waits after the failure and opens nothing meanwhile.
-    assert c._grid_off_failed_at is not None
-    start = len(calls)
-    for _ in range(3):
-        with pytest.raises(PendingCommandError):
-            await c.apply(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0}, lambda: True)
-    assert not any(
-        call[1] == "turn_off"
-        or (call[2].get("entity_id") == CONTROLS["charge_limit"] and call[2].get("value", 0) > 0)
-        for call in calls[start:]
-    )
-    c._grid_off_failed_at -= 31
     start = len(calls)
     for _ in range(10):
         try:
@@ -628,6 +617,104 @@ async def test_pause_plan_ends_on_grid_switch(hass):
     c, _, _ = make_controller(hass)
     c.last_mode = DYNAMIC
     assert c._plan(PAUSE, c._targets(PAUSE, PARAMS))[-1] == ("grid_charge", "off")
+
+
+async def test_own_pending_limit_report_is_not_drift(hass):
+    """#286 review R4: the in-flight step reporting its own value is no drift."""
+    c, calls, handler = make_controller(hass, grid_surplus=True)
+    c._grid_on_sent = False
+    held = {}
+
+    async def delayed(call):
+        if call.data.get("entity_id") == CONTROLS["charge_limit"] and call.data["value"] > 0:
+            calls.append((call.domain, call.service, dict(call.data)))
+            held["value"] = call.data["value"]
+            return  # readback arrives later
+        await handler(call)
+
+    hass.services.async_register("number", "set_value", delayed)
+    for _ in range(10):
+        try:
+            await c.apply(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0}, lambda: True)
+        except PendingCommandError:
+            if c._steps and c._steps[0][0] == "charge_limit" and c._pending:
+                break
+    assert c._steps[0] == ("charge_limit", 1500.0) and c._expected["charge_limit"] == 0.0
+    hass.states.async_set(
+        CONTROLS["charge_limit"], held["value"],
+        hass.states.get(CONTROLS["charge_limit"]).attributes,
+    )
+    hass.services.async_register("number", "set_value", handler)
+    for power in (1600, 1400):
+        for _ in range(10):
+            try:
+                await c.apply(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0, "charge_power_w": power},
+                              lambda: True)
+                break
+            except PendingCommandError as err:
+                assert not isinstance(err, HuaweiControlError)
+        assert float(hass.states.get(CONTROLS["charge_limit"]).state) == power
+        assert c.last_error is None
+
+
+async def test_grid_block_in_same_mode_closes_behind_zero_limits(hass):
+    """#286 review R4: allowed -> blocked in one mode goes through 0 W first."""
+    c, calls, _ = make_controller(hass, grid_surplus=True)
+    for _ in range(10):
+        try:
+            await c.apply(DYNAMIC, PARAMS, lambda: True)
+            break
+        except PendingCommandError:
+            continue
+    assert hass.states.get(CONTROLS["grid_charge"]).state == "on"
+    start = len(calls)
+    plan = c._plan(DYNAMIC, c._targets(DYNAMIC, {**PARAMS, PV_SURPLUS_ONLY: 1.0}))
+    off = plan.index(("grid_charge", "off"))
+    assert plan[:3] == [("charge_limit", 0.0), ("discharge_limit", 0.0), ("grid_limit", 0.0)]
+    assert all(value == 0.0 for role, value in plan[:off] if role.endswith("_limit"))
+    assert calls[start:] == []
+
+
+async def test_single_failed_off_still_retried_by_cleanup(hass):
+    """#286 review R4: one failed 'off' must not stop the safety cleanup from retrying."""
+    c, calls, handler = make_controller(hass)
+    hass.states.async_set(CONTROLS["grid_charge"], "on")
+    failures = {"left": 1}
+
+    async def flaky(call):
+        if call.service == "turn_off" and failures["left"]:
+            failures["left"] -= 1
+            raise HomeAssistantError("transient")
+        await handler(call)
+
+    hass.services.async_register("switch", "turn_off", flaky)
+    hass.services.async_register("switch", "turn_on", flaky)
+    with pytest.raises(HomeAssistantError):
+        await c.apply(PAUSE, PARAMS, lambda: True)
+    assert hass.states.get(CONTROLS["grid_charge"]).state == "off"
+    assert "cleanup confirmed" in c.last_error
+
+
+async def test_steady_pause_verifies_all_pause_targets(hass):
+    """#286 review R4: a repeated pause also checks mode and forced status."""
+    c, _, handler = make_controller(hass)
+    for _ in range(10):
+        try:
+            await c.apply(PAUSE, PARAMS, lambda: True)
+            break
+        except PendingCommandError:
+            continue
+    hass.states.async_set(CONTROLS["charge_limit"], 300,
+                          hass.states.get(CONTROLS["charge_limit"]).attributes)
+
+    async def foreign_force(call):
+        await handler(call)
+        if call.data.get("entity_id") == CONTROLS["charge_limit"]:
+            hass.states.async_set(CONTROLS["forced_status"], "Discharging")
+
+    hass.services.async_register("number", "set_value", foreign_force)
+    with pytest.raises(HuaweiControlError):
+        await c.apply(PAUSE, {**PARAMS, "max_charge_w": 3999}, lambda: True)
 
 
 async def test_grid_charge_returns_after_pv_surplus_only_phase(hass):

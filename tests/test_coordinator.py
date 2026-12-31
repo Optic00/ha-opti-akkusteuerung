@@ -5885,6 +5885,44 @@ async def test_failure_after_write_block_holds_pause_with_bounded_writes(coordin
         assert all(later - earlier >= 120 for earlier, later in zip(times, times[1:], strict=False))
 
 
+async def test_settling_cap_ending_during_the_write_forces_a_fresh_write(coordinator):
+    """PR 294 review: the registers follow the write time, not the decision time."""
+    cap = {"active": True}
+
+    class SettlingDevice(AsyncMock):
+        def command_signature(self, mode, params):
+            return (mode, "capped" if cap["active"] else "full")
+
+    _sma_signed(coordinator)
+    signed = SettlingDevice()
+    signed.configure_mock(**{name: getattr(coordinator.device, name) for name in (
+        "command_execution_basis", "setpoint_readback_capability", "setpoint_readback_limitation",
+        "async_probe", "async_read", "last_write", "supported_modes")})
+    coordinator.device = signed
+    with _failure_harness(coordinator) as (clock, control, writes):
+        coordinator.write_enabled = True
+        await _cycle(coordinator, clock, False, control)
+        assert len(writes) == 1
+        await _cycle(coordinator, clock, False, control)
+        assert len(writes) == 1  # unchanged: no early rewrite
+
+        original = signed.async_apply.side_effect
+
+        async def cap_ends(mode, params, current):
+            cap["active"] = False
+            return await original(mode, params, current)
+
+        # Force the next write; the cap ends between decision and write.
+        coordinator._last_signature = None
+        signed.async_apply.side_effect = cap_ends
+        await _cycle(coordinator, clock, False, control)
+        assert len(writes) == 2 and coordinator._last_signature is None
+        await _cycle(coordinator, clock, False, control)
+        assert len(writes) == 3 and coordinator._last_signature == ("Akku Dynamisch", "full")
+        await _cycle(coordinator, clock, False, control)
+        assert len(writes) == 3
+
+
 async def test_first_refresh_failure_still_sets_up_with_degraded_data(hass, entry):
     inverter = device()
     with patch("custom_components.opti_akku.async_get_unit"), \

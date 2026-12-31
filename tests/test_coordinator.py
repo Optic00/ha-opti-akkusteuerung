@@ -7365,6 +7365,32 @@ async def test_standby_charge_ignores_a_pv_peak_release(coordinator, hass):
     assert command == "Akku Netzladen" and params["charge_power_w"] == 4000
 
 
+async def test_price_change_during_the_write_supersedes_a_standby_charge(coordinator, hass, entry):
+    """#291 review: the maintenance charge waits by price level, so a new price needs a new decision."""
+    from dataclasses import replace
+
+    set_peak_rank_control(coordinator, hass, enabled=False)
+    hass.config_entries.async_update_entry(entry, options={
+        **entry.options, "price_unit": "EUR/kWh", "sources": {**entry.options.get("sources", {}), "price_current": "sensor.price"}})
+    unit = {"unit_of_measurement": "EUR/kWh"}
+    hass.states.async_set("sensor.price", "0.20", unit)
+    source = standby_evaluation(soc=2)
+    source = replace(source, states={**source.states, "sensor.opti_price_level": "NORMAL",
+                                     "sensor.opti_price_current_ct_kwh": "20", "sensor.opti_charge_power_w": 3000})
+    observed = []
+
+    async def apply(mode, params, current):
+        observed.append((mode, current()))
+        hass.states.async_set("sensor.price", "0.45", unit)
+        await asyncio.sleep(0)
+        observed.append((mode, current()))
+
+    coordinator.device.async_apply.side_effect = apply
+    await run_standby_cycle(coordinator, source)
+    coordinator.device.async_apply.side_effect = None
+    assert observed == [("Akku Netzladen", True), ("Akku Netzladen", False)]
+
+
 async def test_standby_reserve_failure_keeps_the_strategy_decision(coordinator, hass):
     set_peak_rank_control(coordinator, hass, enabled=False)
     coordinator.settings["input_number.minsoc"] = 0

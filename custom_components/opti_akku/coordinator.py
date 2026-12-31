@@ -1766,8 +1766,10 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if (
                         (peak_rank_control or (isinstance(arbitrage_cfg, dict)
                                                and arbitrage_cfg.get("hold_enabled") is True)
-                         # The ambitious precharge chose its slot by price (#263 review).
-                         or getattr(result, "decision_id", None) == ambitious_precharge.DECISION)
+                         # The ambitious precharge chose its slot by price (#263 review),
+                         # the maintenance charge waits by price level (#291 review).
+                         or getattr(result, "decision_id", None)
+                         in (ambitious_precharge.DECISION, STANDBY_CHARGE_DECISION))
                         # Numeric comparison: the engine returns states as
                         # text, the fresh inputs are numbers. Compared raw,
                         # every write looked superseded (write stall).

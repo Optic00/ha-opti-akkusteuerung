@@ -10,15 +10,17 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
-- **STP SE schläft auch nach mehreren dunklen Tagen nicht vor geplantem Netzladen ein (#291).**
+- **Erhaltungsladung vor geplantem Netzladen, wenn der Akku unter die Standby-Reserve sinkt (#291).**
   Die Standby-Reserve galt bei MinSOC ab Höhe der Reserve als erfüllt und sperrte sonst
   nur das Entladen. Durch den Eigenverbrauch sank ein Akku trotz MinSOC 10 % von
   9 auf 0 %, und das Netzladen begann 31 Minuten zu spät. Liegt der Ladestand
   nachts vor geplantem Netzladen unter der Reserve, lädt Opti jetzt kurz aus dem
-  Netz bis 2 % darüber (Entscheidung `standby_charge`, nur SMA). In Nächten ohne
+  Netz bis 2 % darüber (Entscheidung `standby_charge`, nur SMA). In teuren Slots und
+  während einer E-Auto-Schnellladung wartet sie, außer bei höchstens 1 %. Das soll
+  den Standby vermeiden, ist aber noch nicht an einer Anlage nachgewiesen. In Nächten ohne
   geplantes Netzladen ändert sich nichts, Reserve 0 schaltet auch das aus. Die
   Diagnose meldet `below_reserve` statt `minsoc_covers`, wenn der Ladestand
-  darunter liegt und nicht geladen wird.
+  darunter liegt und nicht geladen wird, `charge_waiting`, solange sie wartet.
 - **Standby-Reserve kennt das Ladefenster unter der Einspeisevergütung (#287, Punkt 2).**
   Sie meldete den ersten Slot vor Sonnenaufgang unter der Vergütung als geplant,
   auch wenn die Strategie auf einen günstigeren Slot nach Sonnenaufgang wartet.

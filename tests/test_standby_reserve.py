@@ -1,5 +1,6 @@
 """Standby reserve before a planned grid charge (issue #222)."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -119,6 +120,17 @@ def test_price_below_feed_in_waits_for_the_cheaper_slot_after_sunrise():
     assert window(price_series=flat, horizon_end=local(15, 8, 30).isoformat())["at"] == local(15, 5, 0).isoformat()
 
 
+def test_feed_in_window_of_tomorrow_ignores_todays_prices():
+    """#291 review: after midnight today's prices leave the percentiles; the plan must not flip."""
+    today = day_prices(0.0, ((23, 0), (24, 0), 8.0))
+    tomorrow = day_prices(8.0, ((5, 0), (6, 0), 4.0), ((9, 0), (10, 0), -2.0), ((10, 0), (18, 0), 3.0))
+    args = {"feed_in_ct": 5, "surcharge_ct": 5, "peak_reserve_active": False,
+            "horizon_end": local(16, 0, 0).isoformat()}
+    before = window(price_series={"today": today, "tomorrow": tomorrow}, **args)
+    after = window(price_series={"today": tomorrow, "tomorrow": []}, now=local(15, 0, 5), **args)
+    assert before["status"] == after["status"] == "none"
+
+
 PLANNED = {"status": "planned", "at": local(15, 2, 0).isoformat(), "kind": "grid_precharge"}
 
 
@@ -205,19 +217,48 @@ def test_maintenance_charge_runs_to_the_release_band_and_does_not_restart_there(
 
 
 def test_maintenance_charge_never_exceeds_maxsoc():
-    source = evaluation("Akku nur Laden", soc=3, minsoc=10, maxsoc=4, decision_id="minimum_soc")
+    source = evaluation(soc=3, minsoc=0, maxsoc=4)
     assert apply(source, charging=True)[1]["target_soc"] == 4
-    full = evaluation("Akku nur Laden", soc=2, minsoc=10, maxsoc=2, decision_id="minimum_soc")
+    full = evaluation("Akku nur Laden", soc=2, minsoc=1, maxsoc=2, decision_id="minimum_soc")
     assert apply(full)[0] is full
 
 
-@pytest.mark.parametrize("decision", ["peak_l1", "peak_l2", "balancing_hold", "ev_lock", "ev_priority", "unknown"])
-def test_maintenance_charge_yields_to_peaks_and_protective_decisions(decision):
+def with_states(source, **states):
+    return replace(source, states={**source.states, **{f"{key.replace('__', '.')}": v for key, v in states.items()}})
+
+
+@pytest.mark.parametrize("extra", [
+    {"sensor__opti_price_level": "EXPENSIVE"}, {"sensor__opti_price_level": "VERY_EXPENSIVE"},
+    {"binary_sensor__opti_ev_schnellladung": "on"}])
+@pytest.mark.parametrize(("mode", "minsoc", "decision"), [
+    ("Akku nur Laden", 10, "minimum_soc"), ("Akku nur Entladen", 0, "peak_l1"), ("Akku nur Laden", 0, "ev_lock")])
+def test_maintenance_charge_waits_for_peaks_and_ev_until_almost_empty(extra, mode, minsoc, decision):
+    """At SoC <= MinSOC the strategy reports minimum_soc in a peak too, so the states decide."""
+    def run(soc, **kwargs):
+        return apply(with_states(evaluation(mode, soc=soc, minsoc=minsoc, decision_id=decision), **extra), **kwargs)
+
+    held, report, _latched = run(2)
+    assert held.mode == "Akku nur Laden" and held.decision_id != STANDBY_CHARGE_DECISION
+    if minsoc:
+        assert report["status"] == "charge_waiting"
+    assert run(1)[0].decision_id == STANDBY_CHARGE_DECISION
+    # A started charge ends within minutes and is not interrupted.
+    assert run(2, charging=True)[0].decision_id == STANDBY_CHARGE_DECISION
+
+
+def test_grid_charge_of_the_strategy_is_not_reported_as_below_reserve():
+    source = evaluation("Akku Netzladen", soc=2, minsoc=10, decision_id="peak_precharge")
+    held, report, _latched = apply(source)
+    assert held is source and report["status"] == "grid_charging"
+
+
+@pytest.mark.parametrize("decision", ["balancing_hold", "ev_priority", "unknown"])
+def test_maintenance_charge_yields_to_protective_decisions(decision):
     source = evaluation("Akku nur Laden", soc=2, minsoc=10, decision_id=decision)
     held, report, _latched = apply(source, charging=True)
     assert held is source
     assert (report["status"], report["controls_battery"]) == ("below_reserve", False)
-    # A discharging peak decision at a lower MinSOC is still blocked.
+    # A discharging decision at a lower MinSOC is still blocked.
     assert apply(evaluation("Akku nur Entladen", soc=2, decision_id=decision))[0].mode == "Akku nur Laden"
 
 

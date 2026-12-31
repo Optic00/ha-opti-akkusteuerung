@@ -23,8 +23,9 @@ or invalid inputs release the reserve (fail-open).
 A discharge lock does not stop the slow self-discharge over several dark days
 (issue #291: 9 % to 0 % in 3.3 days at MinSOC). If the SoC is *below* the
 reserve under the same conditions, a short maintenance charge from the grid
-lifts it to the reserve plus ``RELEASE_BAND``. It replaces only decisions
-without a protective or price peak reason (``CHARGE_OVER_DECISIONS``).
+lifts it to the reserve plus ``RELEASE_BAND``. It replaces only the decisions in
+``CHARGE_OVER_DECISIONS`` and does not start in an expensive price slot or
+during EV fast charging, unless the battery is almost empty (``CRITICAL_SOC``).
 
 ``grid_charge_blocked`` detects the failure this reserve prevents: the
 strategy requests "Akku Netzladen" while the inverter reports the documented
@@ -43,6 +44,7 @@ from .ambitious_precharge import DECISION as AMBITIOUS_DECISION
 from .ambitious_precharge import OVERRIDABLE_DECISIONS
 from .arbitrage import DISCHARGING_MODES, _instant, _price_periods
 from .battery_model import BatteryModel
+from .peak_rank import HOLD_DECISION as PEAK_RANK_HOLD_DECISION
 from .peak_rank import _below_feed_in, _classify, _hour_start, _number, _refill
 
 STANDBY_RESERVE_DECISION = "standby_reserve"
@@ -54,10 +56,14 @@ SMA_BACKENDS = frozenset({"sma", "sma_modbus"})
 # SoC holds of the strategy (MinSOC, L3/L4) do; SoC readings of an idle
 # battery may step by one percent.
 RELEASE_BAND = 2.0
-# Decisions a maintenance charge may replace. Not among them: discharging in a
-# price peak (the charge waits until it ends), balancing, EV locks and unknown
-# decisions. An ambitious precharge plan counts while it only holds.
-CHARGE_OVER_DECISIONS = OVERRIDABLE_DECISIONS | {AMBITIOUS_DECISION}
+# Decisions a maintenance charge may replace while they hold or discharge. Not
+# among them: balancing, EV priority and unknown decisions.
+CHARGE_OVER_DECISIONS = OVERRIDABLE_DECISIONS | {
+    AMBITIOUS_DECISION, "arbitrage_hold", PEAK_RANK_HOLD_DECISION, "peak_l1", "peak_l2", "ev_lock"}
+# At or below this SoC the charge no longer waits for a price peak or EV fast
+# charging to end. In #291 the inverter was awake at 1 % and gone at 0 %.
+CRITICAL_SOC = 1.0
+EXPENSIVE_LEVELS = frozenset({"EXPENSIVE", "VERY_EXPENSIVE"})
 # Fallback of the peak reserve template for a missing surcharge setting.
 FALLBACK_SURCHARGE_CT = 10.0
 # Largest PV or battery power (W) still consistent with an idle inverter, as
@@ -160,7 +166,7 @@ def apply_standby_reserve(
 ) -> tuple[Any, dict[str, Any], bool]:
     """Block a discharge at the reserve, recharge below it; return result, report and new latch.
 
-    ``charging`` says that the previous cycle ran the maintenance charge, which
+    ``charging`` says that the device confirmed the maintenance charge, which
     then continues up to its target instead of stopping at the reserve.
     """
     reserve = _number(reserve_soc)
@@ -186,7 +192,11 @@ def apply_standby_reserve(
     mode = getattr(result, "mode", None)
     maxsoc = _number(states.get("input_number.maxsoc"))
     target = min(reserve + RELEASE_BAND, 95.0 if maxsoc is None else maxsoc)
-    if (soc < (target if charging else min(reserve, target))
+    # Waiting only delays the start; a running charge ends within minutes.
+    waiting = (not charging and soc > CRITICAL_SOC
+               and (states.get("sensor.opti_price_level") in EXPENSIVE_LEVELS
+                    or states.get("binary_sensor.opti_ev_schnellladung") == "on"))
+    if (soc < (target if charging else min(reserve, target)) and not waiting
             and getattr(result, "decision_id", None) in CHARGE_OVER_DECISIONS
             and (mode == HOLD_MODE or mode in DISCHARGING_MODES)):
         reason = f"Standby-Reserve: Erhaltungsladung bis {target:g} % (Netzladen ab {when} geplant)"
@@ -194,7 +204,10 @@ def apply_standby_reserve(
                 {**report, "status": "charging", "target_soc": target, "controls_battery": True}, True)
     if minsoc >= reserve:
         # MinSOC blocks discharging, but does not keep the SoC up (#291).
-        return result, {**report, "status": "minsoc_covers" if soc >= reserve else "below_reserve"}, False
+        status = ("grid_charging" if mode == GRID_CHARGE_MODE
+                  else "minsoc_covers" if soc >= reserve
+                  else "charge_waiting" if waiting else "below_reserve")
+        return result, {**report, "status": status}, False
     limit = reserve + (RELEASE_BAND if latched else 0.0)
     if soc > limit:
         return result, {**report, "status": "armed"}, False

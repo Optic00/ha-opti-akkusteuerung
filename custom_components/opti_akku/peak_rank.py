@@ -243,7 +243,6 @@ def _below_feed_in(slots: Sequence[Slot], first: int, end: datetime, before: dat
     price may exceed the lowest one before the next worthwhile peak by the
     entry band only (issue #287).
     """
-    prices = [slot[2] for slot in slots]
     for index in range(first, len(slots)):
         if slots[index][0] >= before:
             return None
@@ -253,6 +252,10 @@ def _below_feed_in(slots: Sequence[Slot], first: int, end: datetime, before: dat
         view = [i for i in range(len(slots)) if hour <= slots[i][0] < end]
         minimum = None
         if view:
+            # After midnight the price series starts with that slot's day, so
+            # today's prices do not count for the percentiles of a slot of tomorrow.
+            day = hour.date()
+            prices = [slot[2] for slot in slots if slot[0].astimezone(timezone).date() >= day]
             own_peaks, _percentile_peaks = _peaks_from_own_slot(
                 slots, view, index, prices=prices, surcharge=surcharge, spread=spread, model=model)
             minimum = _window_minimum(slots, view, index, own_peaks, spread=spread, model=model)

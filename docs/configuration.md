@@ -73,10 +73,11 @@ Eigenverbrauch sank er bei einem Melder trotz MinSOC 10 % in gut drei Tagen von
 9 auf 0 % ([#291](https://github.com/Optic00/ha-opti-akkusteuerung/issues/291)).
 Liegt er unter der Reserve und sind die übrigen Bedingungen erfüllt, lädt Opti
 Akku kurz aus dem Netz bis 2 % über die Reserve („Erhaltungsladung“,
-Entscheidung `standby_charge`), auch wenn MinSOC höher ist. Der Preis spielt
-dabei keine Rolle; bei 10 kWh Kapazität sind es höchstens rund 0,6 kWh. Entlädt
-der Akku gerade in einer Preisspitze, wartet die Erhaltungsladung deren Ende ab.
-Balancing, E-Auto-Sperren und manuelle Modi haben Vorrang. Ist der Akku schon
+Entscheidung `standby_charge`), auch wenn MinSOC höher ist. In teuren Slots
+(EXPENSIVE, VERY_EXPENSIVE) und während einer E-Auto-Schnellladung wartet sie,
+außer der Ladestand liegt bei höchstens 1 %. Mit der Standardreserve sind es bei
+10 kWh Kapazität höchstens rund 0,6 kWh, mit höherer Reserve entsprechend mehr.
+Balancing, die E-Auto-Vorbereitung und manuelle Modi haben Vorrang. Ist der Akku schon
 vor Sonnenuntergang leer oder kein Netzladen geplant, hilft sie nicht. Mit 0
 ist auch sie aus. Die
 Mindestgrenze, ab der ein Gerät wach bleibt, ist nicht für jede Anlage belegt:

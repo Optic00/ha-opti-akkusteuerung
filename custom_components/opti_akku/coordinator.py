@@ -469,8 +469,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @property
     def pause_unconfirmed(self) -> bool:
-        """An owed pause is open (Huawei), or unload ended active writes without a confirmed pause."""
-        if getattr(type(self.device), "PHASED", False) and self._pause_pending:
+        """An owed pause is open, or unload ended active writes without a confirmed pause."""
+        if self._pause_pending:
             return True
         return self._stopping and self.write_enabled and not self.shadow_mode and not self._unload_pause_confirmed
 
@@ -605,10 +605,20 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning(message)
             # Keep an earlier, more specific restore error (e.g. the reset setting).
             self._last_error = f"{self._last_error}; {message}" if self._last_error else message
-        if getattr(type(self.device), "PHASED", False) and stored.get("pause_pending"):
+        if stored.get("pause_pending") and (self._phased or self.supported_modes):
             self._pause_binding = stored.get("pause_binding", stored.get("writer_binding"))
             self._pause_pending = True
-            if (self._pause_binding != self._writer_binding
+            if not self._phased:
+                if not self._pause_same_device():
+                    # A replaced inverter can never confirm the old pause and
+                    # must not block the new one forever. Name it once instead.
+                    self._pause_pending = False
+                    self._pause_binding = None
+                    message = ("Frühere Pause unbestätigt; sie gehört zu einem anderen Wechselrichter "
+                               "und wird nicht nachgeholt. Altes Gerät manuell prüfen.")
+                    _LOGGER.warning(message)
+                    self._last_error = f"{self._last_error}; {message}" if self._last_error else message
+            elif (self._pause_binding != self._writer_binding
                     or not self.entry.options.get("single_writer_confirmed", False)):
                 self.write_enabled = False
                 self._last_error = "Frühere Huawei-Pause unbestätigt; geänderte Bindung oder Freigabe verhindert automatische Nachholung. Gerät manuell prüfen."
@@ -641,9 +651,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # A reached cell voltage stage holds across a restart (#282 review):
         # the throttled cell may read below the start voltage already.
         self._cell_throttle_hold = cell_voltage_throttle.restore(stored.get("cell_throttle_hold"))
-        if self.write_enabled and getattr(type(self.device), "PHASED", False):
-            self._pause_pending = True
-            self._pause_binding = self._writer_binding
+        if self.write_enabled:
+            self._owe_pause()
             # Restored automatic control is a new write session too. Persist
             # its owed pause before setup can perform its first device call.
             await self._store.async_save(self._stored_data())
@@ -1232,12 +1241,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_signature = None
             self._applied_mode = None
         self._log_availability(unavailable_reason)
-        if (self._pause_pending and not self.write_enabled and not self.shadow_mode
-                and (self._online or self._huawei_healthy)
-                and not self._stopping and self._pause_binding == self._writer_binding
-                and self.entry.options.get("single_writer_confirmed", False)
-                and (self._pause_retry_at is None or time.monotonic() - self._pause_retry_at >= 120)):
-            await self._async_finish_huawei_pause()
+        if self._phased and (self._online or self._huawei_healthy) and self._pause_due():
+            await self._async_finish_pause()
         now = dt_util.utcnow()
         monotonic_now = time.monotonic()
         connection: dict[str, Any] = {"status": "ready" if self._online else "offline", "write_ready":self._online}
@@ -1249,6 +1254,9 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Raw device code explains not_ready incidents, e.g. night standby.
             connection = {**self._recovery.update(self._online, raw_status, monotonic_now, allowed),
                           "inverter_status": int(raw_status) if raw_status is not None else None}
+            if (not self._phased and connection["write_ready"] and self._identity.get("serial_number")
+                    and self._pause_due()):
+                await self._async_finish_pause()
         self._write_monitor_since = (self._write_monitor_since or monotonic_now) if self.write_enabled and not self.shadow_mode else None
         try:
             data = await self._async_cycle_body(
@@ -3148,7 +3156,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_refresh()
 
     async def async_set_write_enabled(self, enabled: bool) -> None:
-        if enabled and self._pause_pending and self._pause_binding != self._writer_binding:
+        if enabled and self._pause_pending and not self._pause_same_device():
             raise translated(HomeAssistantError, "pause_other_binding")
         if enabled and not self.strategy_enabled and self.manual_mode is None:
             raise translated(ServiceValidationError, "manual_mode_required")
@@ -3168,15 +3176,14 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             was_enabled = self.write_enabled
             self.write_enabled = False
             self._command_pending = False
-            if not self.shadow_mode and was_enabled and (self._online or self._huawei_healthy) and self._identity.get("serial_number"):
-                # Explicitly stop our last command before giving up control.
-                try:
-                    if getattr(type(self.device), "PHASED", False):
-                        await self._async_finish_huawei_pause()
-                    else:
-                        await self.device.async_apply("Akku Pause", self._parameters((self.data or {}).get("states", {})), lambda: not self.write_enabled)
-                except Exception as err:
-                    self._last_error = f"Pause beim Abschalten nicht bestätigt: {type(err).__name__}"
+            if not self.shadow_mode and was_enabled:
+                if not self._phased:
+                    self._owe_pause()
+                if (self._online or self._huawei_healthy) and self._identity.get("serial_number"):
+                    # Explicitly stop our last command before giving up control.
+                    # If that fails or the device is offline, the debt stays
+                    # and a later cycle finishes it.
+                    await self._async_finish_pause()
         else:
             if not self.write_enabled:
                 # Newly granted permission during an incident: the next failed
@@ -3184,28 +3191,70 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._failsafe_attempt_at = None
                 self._failsafe_failed_attempts = 0
             self.write_enabled = True
-            if getattr(type(self.device), "PHASED", False):
-                # Saved before the first control call. Survives a crash or an
-                # offline disable; only the original binding may finish it.
-                self._pause_pending = True
-                self._pause_binding = self._writer_binding
+            # Saved before the first control call. Survives a crash or an
+            # offline disable; only the original device may finish it.
+            self._owe_pause()
             self._last_signature = None
             self._applied_mode = None
         await self._store.async_save(self._stored_data())
         await self.async_refresh()
 
-    async def _async_finish_huawei_pause(self) -> None:
-        if self._pause_binding != self._writer_binding:
-            self._last_error = "Ausstehende Huawei-Pause gehört zu einer anderen Gerätebindung"
+    @property
+    def _phased(self) -> bool:
+        """The driver ends control in phases with its own shutdown cleanup (Huawei)."""
+        return getattr(type(self.device), "PHASED", False)
+
+    def _owe_pause(self) -> None:
+        """Active control owes this device a final pause until one is confirmed."""
+        self._pause_pending = True
+        self._pause_binding = self._writer_binding
+
+    def _pause_same_device(self) -> bool:
+        """Whether the owed pause belongs to the configured device.
+
+        Huawei needs its complete binding, including the actuator entities. An
+        SMA inverter keeps its identity across a new address by serial number.
+        """
+        if self._pause_binding == self._writer_binding:
+            return True
+        serial = self.entry.data.get("serial_number")
+        return (not self._phased and bool(serial) and isinstance(self._pause_binding, list)
+                and len(self._pause_binding) > 3 and self._pause_binding[3] == serial)
+
+    def _pause_due(self) -> bool:
+        return (self._pause_pending and not self.write_enabled and not self.shadow_mode
+                and not self._stopping and self._pause_same_device()
+                and self.entry.options.get("single_writer_confirmed", False)
+                and (self._pause_retry_at is None or time.monotonic() - self._pause_retry_at >= 120))
+
+    async def _async_finish_pause(self) -> None:
+        """Try to confirm the owed pause; on failure the debt stays for a later cycle."""
+        phased = self._phased
+        if not self._pause_same_device():
+            self._last_error = "Ausstehende Pause gehört zu einer anderen Gerätebindung"
             return
         self._pause_retry_at = time.monotonic()
         try:
-            await self.device.async_shutdown_control()
+            if phased:
+                await self.device.async_shutdown_control()
+            else:
+                await self.device.async_apply(
+                    "Akku Pause", self._parameters((self.data or {}).get("states", {})),
+                    lambda: self._stopping or not self.write_enabled)
         except Exception as err:
-            self._last_error = f"Huawei-Pause ausstehend: {type(err).__name__}; wird bei gleicher Bindung erneut versucht"
+            if isinstance(err, StaleCommandError) and self.write_enabled and not self._stopping:
+                return  # Control was enabled again; it owes its own pause.
+            self._last_error = (
+                f"Huawei-Pause ausstehend: {type(err).__name__}; wird bei gleicher Bindung erneut versucht" if phased
+                else f"Pause beim Abschalten nicht bestätigt: {type(err).__name__}; wird erneut versucht")
         else:
+            if self.write_enabled and not self._stopping:
+                return  # Enabled during the cleanup: the new session keeps its debt.
             self._pause_pending = False
-            self._last_error = None
+            if phased:
+                self._last_error = None
+            else:
+                self._clear_write_error()
         # This can run inside HA's serialized refresh or the shutdown device
         # lock. A stale saved debt only repeats a safety pause after restart;
         # saving its clearance must never stall control. Store may coalesce it.
@@ -3272,16 +3321,13 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     pass
         await self.async_shutdown()
         async with self._update_lock:
-            if not self.shadow_mode and self.write_enabled and (self._online or self._huawei_healthy) and self._identity.get("serial_number"):
-                try:
-                    if getattr(type(self.device), "PHASED", False):
-                        await self._async_finish_huawei_pause()
-                    else:
-                        await self.device.async_apply("Akku Pause", self._parameters((self.data or {}).get("states", {})), lambda: True)
-                    # The Huawei pause may defer itself; only a cleared debt confirms it.
+            if not self.shadow_mode and self.write_enabled:
+                if not self._phased:
+                    self._owe_pause()
+                if (self._online or self._huawei_healthy) and self._identity.get("serial_number"):
+                    await self._async_finish_pause()
+                    # A failed or deferred pause keeps its debt; only a cleared one confirms it.
                     self._unload_pause_confirmed = not self._pause_pending
-                except Exception as err:
-                    self._last_error = f"Pause beim Entladen der Integration nicht bestätigt: {type(err).__name__}"
             self._release_device()
         # Write a scheduled history save now instead of losing it, and let a
         # write already in progress finish before removal can delete the file.

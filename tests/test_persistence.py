@@ -50,6 +50,7 @@ async def test_settings_save_keeps_reads_and_command_renewal_running(coordinator
 
 @pytest.mark.parametrize("pause_fails", [False, True])
 async def test_huawei_pause_retry_does_not_wait_for_store(coordinator, pause_fails):
+    type(coordinator.device).PHASED = True  # Mocks have a class of their own.
     coordinator._pause_pending = True
     coordinator._pause_binding = coordinator._writer_binding
     coordinator.device.async_shutdown_control = AsyncMock(

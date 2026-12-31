@@ -27,7 +27,7 @@ MAX_SOURCE_DETAILS = 5
 GRID_CHARGE_STANDBY_SECONDS = 120
 GRID_CHARGE_STANDBY_ISSUE = "grid_charge_standby"
 MESSAGES = {
-    "pause": ("Huawei-Pause nicht bestätigt. Geräteeinstellungen können weiterwirken; automatische Nachholung nur bei unveränderter Bindung und Freigabe.", "Huawei pause is unconfirmed. Device settings may remain active; automatic retry requires unchanged binding and permission."),
+    "pause": ("Pause nicht bestätigt. Der letzte Steuerbefehl kann am Gerät weiterwirken; automatische Nachholung nur bei unverändertem Gerät und bestätigtem Einzelzugriff.", "Pause is unconfirmed. The last control command may remain active on the device; automatic retry requires the unchanged device and confirmed single-writer access."),
     "connection": ("Wechselrichter nicht erreichbar oder noch nicht betriebsbereit. Gerätebereitschaft und Verbindung prüfen: bei SMA die Modbus-Einstellungen, bei Huawei die Huawei-Solar-Integration.", "Inverter offline or not yet ready. Check device readiness and connection: Modbus settings for SMA, or the Huawei Solar integration for Huawei."),
     "block": ("Lade-/Entladesperre wird verletzt", "Charge/discharge restriction violated"),
     "write": ("Schreibvorgang fehlgeschlagen oder seit über 240 Sekunden nicht bestätigt", "Write failed or not confirmed for more than 240 seconds"),

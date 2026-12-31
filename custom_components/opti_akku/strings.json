@@ -1549,7 +1549,7 @@
         }
       },
       "pause_pending": {
-        "name": "Outstanding Huawei pause",
+        "name": "Outstanding pause",
         "state": {
           "pending": "Pause unconfirmed",
           "clear": "No outstanding pause"

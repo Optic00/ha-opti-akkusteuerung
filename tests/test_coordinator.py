@@ -1041,7 +1041,10 @@ async def test_offline_unload_without_pause_blocks_reload_handover(hass, entry):
         inverter.async_apply.reset_mock()
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
-        assert all(call.args[0] != "Akku Pause" for call in inverter.async_apply.await_args_list[:1])
+        # The offline unload could not pause; the reloaded entry catches up.
+        assert before._stored_data()["pause_pending"] is True
+        assert [call.args[0] for call in inverter.async_apply.await_args_list] == ["Akku Pause"]
+        assert entry.runtime_data._stored_data()["pause_pending"] is False
         assert entry.runtime_data.manual_mode is None
         assert entry.runtime_data.write_enabled is False
         assert await hass.config_entries.async_unload(entry.entry_id)
@@ -2971,7 +2974,7 @@ async def test_owed_pause_is_not_redirected_to_a_new_binding(hass, entry):
     assert c._stored_data()["pause_binding"] == ["other"]
     with raises_translated(HomeAssistantError, "pause_other_binding"):
         await c.async_set_write_enabled(True)
-    await c._async_finish_huawei_pause()
+    await c._async_finish_pause()
     dev.async_shutdown_control.assert_not_awaited()
     await c.async_stop()
 

@@ -1549,7 +1549,7 @@
         }
       },
       "pause_pending": {
-        "name": "Ausstehende Huawei-Pause",
+        "name": "Ausstehende Pause",
         "state": {
           "pending": "Pause nicht bestätigt",
           "clear": "Keine offene Pause"

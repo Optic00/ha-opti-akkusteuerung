@@ -8,6 +8,22 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ## [Unreleased]
 
+### Behoben
+
+- **SMA: Pause wird nach einem Verbindungsausfall nachgeholt.** War der
+  Wechselrichter beim Ausschalten der Schreibfreigabe oder beim Entladen der
+  Integration nicht erreichbar, oder schlug die Pause fehl, konnte der letzte
+  Lade- oder Entladebefehl unbemerkt weiterwirken. Opti Akku merkt sich die
+  offene Pause jetzt auch über einen Neustart, meldet sie nach dem Ausschalten
+  sofort und holt sie nach, sobald der Wechselrichter wieder schreibbereit ist.
+  Bei Fehlern folgt der nächste Versuch frühestens nach zwei Minuten. Der
+  Diagnosesensor heißt jetzt „Ausstehende Pause“ statt „Ausstehende
+  Huawei-Pause“; bestehende Entitäts-IDs bleiben gleich.
+- **Gelerntes Verbrauchsprofil bleibt nach einem Neustart erhalten.** Eine
+  Rundungsabweichung in der doppelten Stunde der Zeitumstellung konnte dazu
+  führen, dass Opti Akku das gesamte gelernte Profil verwarf. Dasselbe betraf
+  die Quellenbeobachtung bei jedem vollständig gefüllten 5-Minuten-Abschnitt.
+
 ## [2026.12-beta3] - 2026-12-31
 
 Fehlerkorrekturen nach dem Feature-Freeze. Die Korrekturen für SMA (#294) und

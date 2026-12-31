@@ -16,14 +16,18 @@ Huawei (#283, #292) sind nur automatisiert getestet, nicht an echter Hardware.
 ### Geändert
 
 - **SMA: Verhalten unterhalb der Min. Ladeleistung (#294).** Liegt die
-  berechnete Ladeleistung unter der eingestellten Min. Ladeleistung, lädt Opti
-  jetzt trotzdem, statt den Akku stehen zu lassen. Der Hilfetext beschrieb bisher
-  das alte Verhalten. Details unter „Behoben“.
+  berechnete Ladeleistung unter der eingestellten Min. Ladeleistung, erlaubt SMA
+  in „Akku Dynamisch“ und „Akku nur Laden“ jetzt auch diese kleinere positive
+  Ladeleistung, statt das Ladefenster zu schließen. 0 W bleibt eine Ladesperre,
+  ebenso „Akku Pause“ und „Akku nur Entladen“. Der Hilfetext beschrieb bisher das
+  alte Verhalten. Details unter „Behoben“.
 
 ### Bekannte Einschränkungen
 
-- **Huawei:** Ein unbestätigter Wechsel in den Modus Time-of-Use wird nicht
-  nachverfolgt. Ein manueller Moduswechsel am Wechselrichter kann mit einer
+- **Huawei:** Wird eine Transaktion abgebrochen oder ersetzt, kann ein bereits
+  gesendeter, noch unbestätigter Wechsel in den Modus Time-of-Use unbemerkt
+  nachwirken. Während der laufenden Transaktion wird er nachverfolgt und bei
+  Bedarf wiederholt. Ein manueller Moduswechsel am Wechselrichter kann mit einer
   gerade laufenden Anpassung der Leistungsgrenze kollidieren.
 
 ### Behoben
@@ -48,8 +52,10 @@ Huawei (#283, #292) sind nur automatisiert getestet, nicht an echter Hardware.
   wenn die Strategie nur aus PV-Überschuss laden wollte: Peak-Leiter L1/L2/L3,
   Extrempreis-Halten, Balancing auf PV (Dynamisch und „nur Laden“),
   Balancing-Haltefenster, Rang-Halten, ehrgeiziges Vorladen im Halten, EV-Sperre
-  (auch wenn sie einen Entladewunsch in „nur Laden“ umwandelt), EV-Vorrang und
-  EV-Vorbereitung. Dort bleibt der Schalter jetzt aus. Ob der Wechselrichter mit
+  der automatischen Strategie, EV-Vorrang und EV-Vorbereitung. Dasselbe gilt,
+  wenn die EV-Sperre die manuellen Modi „nur Entladen“ oder „schnell Entladen“
+  in „nur Laden“ umwandelt. Dort bleibt der Schalter jetzt aus. Bei manuell
+  gewähltem „Dynamisch“ oder „Automatisch“ setzt die EV-Sperre das Signal nicht. Ob der Wechselrichter mit
   eingeschaltetem Schalter tatsächlich Netzstrom zieht, ist noch nicht an einer
   Anlage geprüft. Ohne die Option (Standard) ändert sich an dieser Auswahl
   nichts, und das Signal selbst ändert bei SMA nichts.
@@ -106,7 +112,8 @@ Huawei (#283, #292) sind nur automatisiert getestet, nicht an echter Hardware.
   dahin erreichbare Tief lohnt. Am 02.12. lud Opti um 20:45 zu 52,2 ct, weil eine
   knappe 21-Uhr-Spitze (54,6 ct) das Fenster beendete; das Nachttief um 03:00
   (44,2 ct) blieb unsichtbar. Gilt auch für Laden bei negativen Preisen. Der
-  Rangschutz rechnet sein mögliches Nachladen nach derselben Regel.
+  Rangschutz rechnet sein mögliches Nachladen nach derselben Regel, ebenso die
+  SMA-Standby-Reserve beim Prüfen, ob vor Sonnenaufgang nachgeladen werden kann.
 
 ### Hinzugefügt
 
@@ -116,11 +123,14 @@ Huawei (#283, #292) sind nur automatisiert getestet, nicht an echter Hardware.
   wie dieser Abruf, auch wenn die Integration ihre Sensoren aus einem älteren Abruf
   neu schreibt. Fehlt der Zeitstempel, ist er ungültig oder liegt er mehr als 60 s in der Zukunft,
   gelten sie als veraltet, und ein laufender Ladebefehl wird verworfen. Ohne
-  Zuordnung ändert sich nichts.
+  Zuordnung bleibt die Altersberechnung unverändert. Wechselt während des
+  Schreibens die verwendete Prognosequelle, wird der Ladebefehl auch dann
+  verworfen.
 - **Schattenwert Nachladetal (#276).** Neue Attribute an der Peak-Reserve
   (`nachlade_tal_*`, `tal_entladen_schatten`) zeigen, ob vor der nächsten
-  teureren Spitze ein Tal kommt, in dem der Akku wieder voll würde, und ob
-  Entladen statt Halten gespart hätte. Sie steuern nichts.
+  teureren Spitze ein Nachladetal kommt, das zum Wiederauffüllen der
+  Peak-Reserve reicht, und ob sich Entladen statt Halten voraussichtlich lohnt
+  (Modellabschätzung). Sie steuern nichts.
 
 ## [2026.12-beta2] - 2026-12-06
 

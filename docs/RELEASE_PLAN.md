@@ -43,8 +43,12 @@ Stand 31.12.2026 (Vorbereitung 2026.12-beta3):
 - **Feature-Freeze ab 2026.12-beta2** (entschieden 05.12.2026). beta2 enthält
   die Fehlerkorrektur #277 (#278) und die Ladedrossel nach höchster Zellspannung (Schutz vor BMS-Überspannung). Der Fehler #276
   (Ladefenster endet an einer Mini-Spitze) folgt als Fehlerkorrektur. Ab beta2
-  nur noch Fehlerkorrekturen bis zur stabilen Version.
-- **2026.12-beta3** bündelt die Fehlerkorrekturen nach dem Freeze: #276 (#285),
+  nur noch Fehlerkorrekturen bis zur stabilen Version. Begleitende Ergänzungen,
+  die eine Korrektur absichern oder beobachtbar machen, sind erlaubt (in beta3
+  die optionale Abrufzeit-Quelle aus #288 und die Schattenwert-Attribute aus
+  #285).
+- **2026.12-beta3** bündelt die Fehlerkorrekturen nach dem Freeze: #276 (#285,
+  geändertes Ladefenster, das auch die SMA-Standby-Reserve nutzt),
   Prognosealter #264 (#288), Winter-Tor #289 (#290), Huawei #283 (#286) und #292
   (#296), Max-SoC und EV-Sperre (#295) sowie SMA unter der Min. Ladeleistung
   (#294). Die Erhaltungsladung #291 (#293) folgt nach beta3. Die Huawei- und

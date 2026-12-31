@@ -640,12 +640,15 @@ Protokollfehler können den Stopp verhindern. Dann bleibt die Pause offen: Der
 Diagnosesensor **Ausstehende Pause** und eine Meldung zeigen sie an, auch nach
 einem HA-Neustart. Opti Akku holt sie bei ausgeschalteter Schreibfreigabe nach,
 sobald das Gerät wieder schreibbereit ist, bei SMA also nicht in der nächtlichen
-Bereitschaft. Zwischen zwei Versuchen liegen mindestens zwei Minuten.
+Bereitschaft. Zwischen zwei Versuchen liegen mindestens zwei
+Minuten; nach einem Neuladen oder Neustart beginnt diese Frist neu.
 Voraussetzung sind dasselbe Gerät und die unveränderte Bestätigung, dass nur
 Opti Akku schreibt. Wer stattdessen eine andere Steuerung einsetzen will, muss
 diese Pause vorher abwarten oder die Bestätigung in den Optionen entfernen.
 Wurde ein SMA-Wechselrichter ausgetauscht, wird die alte Pause nicht nachgeholt;
-das alte Gerät dann selbst prüfen. Auch eine bestätigte Pause ist
+das alte Gerät dann selbst prüfen. Lässt sich die offene Pause keinem Gerät
+zuordnen, bleibt sie angezeigt, bis die Schreibfreigabe erneut ein- und
+ausgeschaltet wurde. Auch eine bestätigte Pause ist
 keine nachgewiesene dauerhafte Sperre. Ob und wann der Wechselrichter nach einem
 Timeout oder HA-Ausfall seine Eigenregelung übernimmt, wurde nicht unabhängig
 nachgewiesen. Der Diagnosesensor **Rückgabe an Gerätesteuerung** zeigt diese

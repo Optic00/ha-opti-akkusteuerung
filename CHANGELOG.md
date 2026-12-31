@@ -16,13 +16,20 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   Lade- oder Entladebefehl unbemerkt weiterwirken. Opti Akku merkt sich die
   offene Pause jetzt auch über einen Neustart, meldet sie nach dem Ausschalten
   sofort und holt sie nach, sobald der Wechselrichter wieder schreibbereit ist.
-  Bei Fehlern folgt der nächste Versuch frühestens nach zwei Minuten. Der
+  Bei Fehlern folgt der nächste Versuch frühestens nach zwei Minuten oder nach
+  einem Neuladen. Vor dem Schreiben prüft Opti Akku die Seriennummer erneut,
+  damit die Pause kein anderes Gerät trifft. Der
   Diagnosesensor heißt jetzt „Ausstehende Pause“ statt „Ausstehende
   Huawei-Pause“; bestehende Entitäts-IDs bleiben gleich.
 - **Gelerntes Verbrauchsprofil bleibt nach einem Neustart erhalten.** Eine
   Rundungsabweichung in der doppelten Stunde der Zeitumstellung konnte dazu
   führen, dass Opti Akku das gesamte gelernte Profil verwarf. Dasselbe betraf
   die Quellenbeobachtung bei jedem vollständig gefüllten 5-Minuten-Abschnitt.
+
+- **Schreibfreigabe wirkt erst nach dem Speichern.** Beim Einschalten speichert
+  Opti Akku zuerst die später fällige Pause, dann darf der erste Befehl
+  gesendet werden. Beim Entladen wartet die Integration außerdem eine noch
+  laufende Abschaltpause ab, bevor sie das Gerät freigibt.
 
 ## [2026.12-beta3] - 2026-12-31
 

@@ -1,5 +1,6 @@
 """An SMA pause that could not be confirmed is kept, reported and caught up."""
 
+import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
@@ -147,7 +148,7 @@ async def test_debt_of_a_replaced_inverter_is_named_but_never_blocks(hass, entry
 async def test_unconfirmed_single_writer_blocks_the_catch_up(hass, entry):  # noqa: F811
     hass.config_entries.async_update_entry(entry, options={**entry.options, "single_writer_confirmed": False})
     c = await restored(hass, entry, {"write_enabled": False, "pause_pending": True,
-                                     "pause_binding": ["127.0.0.1", 15020, 3, None]})
+                                     "pause_binding": ["127.0.0.1", 15020, 3, "123456789"]})
     assert (await cycles(c, 3))["pause_pending"] is True
     assert modes(c) == []
     await c.async_stop()
@@ -160,3 +161,131 @@ async def test_offline_stop_keeps_the_debt_for_the_next_start(coordinator):  # n
     await coordinator.async_stop()
     assert coordinator.pause_unconfirmed
     assert coordinator._stored_data()["pause_pending"] is True
+
+
+async def test_debt_without_a_configured_serial_follows_the_inverter_read(hass, entry):  # noqa: F811
+    """Nothing configured: the owed pause waits for its device, not for its address."""
+    stored = {"write_enabled": False, "pause_pending": True,
+              "pause_binding": ["127.0.0.1", 15020, 3, "987654321"]}
+    c = await restored(hass, entry, stored)
+    assert (await cycles(c, 3))["pause_pending"] is True
+    assert modes(c) == []
+    c.device.async_probe.return_value = {**c.device.async_probe.return_value, "serial_number": "987654321"}
+    assert (await cycles(c, 1))["pause_pending"] is False
+    assert modes(c) == [PAUSE]
+    await c.async_stop()
+
+
+async def test_debt_names_the_serial_read_from_the_device(coordinator):  # noqa: F811
+    assert coordinator.entry.data.get("serial_number") is None
+    await controlling(coordinator)
+    assert coordinator._stored_data()["pause_binding"][3] == "123456789"
+
+
+async def test_debt_of_an_unknown_device_is_neither_written_nor_dropped(hass, entry):  # noqa: F811
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "serial_number": "123456789"})
+    c = await restored(hass, entry, {"write_enabled": False, "pause_pending": True,
+                                     "pause_binding": ["127.0.0.1", 15020, 3, None]})
+    assert (await cycles(c, 3))["pause_pending"] is True
+    assert modes(c) == []
+    await c.async_set_write_enabled(True)  # Never locks the user out.
+    await c.async_set_write_enabled(False)
+    assert not c._pause_pending
+    await c.async_stop()
+
+
+async def test_restored_control_names_its_device_before_the_first_command(hass, entry):  # noqa: F811
+    c = await restored(hass, entry, {"write_enabled": True, "writer_binding": ["127.0.0.1", 15020, 3, None]})
+    assert c.write_enabled
+    saved = []
+    c._store.async_save = AsyncMock(side_effect=lambda data: saved.append((data["pause_binding"][3], len(modes(c)))))
+    await cycles(c, 1)
+    assert saved[0] == ("123456789", 0)
+    await c.async_stop()
+
+
+@pytest.mark.parametrize("change", ["serial", "single_writer", "none"])
+async def test_catch_up_rechecks_device_and_permission_before_writing(hass, coordinator, change):  # noqa: F811
+    await controlling(coordinator)
+    coordinator.write_enabled = False
+    allowed = []
+
+    async def apply(_mode, _params, is_current):
+        if change == "serial":
+            coordinator._identity = {**coordinator._identity, "serial_number": "987654321"}
+        elif change == "single_writer":
+            hass.config_entries.async_update_entry(
+                coordinator.entry, options={**coordinator.entry.options, "single_writer_confirmed": False})
+        allowed.append(is_current())
+        if not allowed[-1]:
+            raise StaleCommandError("superseded")
+
+    coordinator.device.async_apply.side_effect = apply
+    await coordinator._async_finish_pause(catch_up=True)
+    assert allowed == [change == "none"]
+    assert coordinator._pause_pending is (change != "none")
+
+
+async def test_unload_waits_for_a_running_disable_pause(coordinator):  # noqa: F811
+    await controlling(coordinator)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def apply(*_args):
+        entered.set()
+        await release.wait()
+
+    coordinator.device.async_apply.side_effect = apply
+    disabling = asyncio.create_task(coordinator.async_set_write_enabled(False))
+    await asyncio.wait_for(entered.wait(), 2)
+    stopping = asyncio.create_task(coordinator.async_stop())
+    await asyncio.sleep(0.05)
+    assert not coordinator._device_released
+    release.set()
+    await asyncio.wait_for(asyncio.gather(disabling, stopping), 5)
+    assert coordinator._device_released
+    assert not coordinator._pause_pending
+    assert modes(coordinator) == [PAUSE]
+
+
+async def test_no_command_before_the_debt_is_saved(coordinator):  # noqa: F811
+    await cycles(coordinator, 2)
+    await coordinator.async_set_setting("input_boolean.akku_opti_automatik", True)
+    await coordinator.async_set_mode(FAST_CHARGE)
+    entered, release, saved = asyncio.Event(), asyncio.Event(), []
+
+    async def save(data):
+        saved.append(data)
+        entered.set()
+        await release.wait()
+
+    coordinator._store.async_save = save
+    enabling = asyncio.create_task(coordinator.async_set_write_enabled(True))
+    await asyncio.wait_for(entered.wait(), 2)
+    data = await cycles(coordinator, 2)
+    assert modes(coordinator) == []
+    assert data["pause_pending"] is False
+    assert saved[0]["pause_pending"] is True
+    release.set()
+    await asyncio.wait_for(enabling, 5)
+    assert coordinator.write_enabled
+    assert modes(coordinator)[-1] == FAST_CHARGE
+
+
+async def test_disable_during_the_enable_save_wins(coordinator):  # noqa: F811
+    await cycles(coordinator, 2)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def save(_data):
+        entered.set()
+        await release.wait()
+
+    coordinator._store.async_save = save
+    enabling = asyncio.create_task(coordinator.async_set_write_enabled(True))
+    await asyncio.wait_for(entered.wait(), 2)
+    disabling = asyncio.create_task(coordinator.async_set_write_enabled(False))
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.wait_for(asyncio.gather(enabling, disabling), 5)
+    assert not coordinator.write_enabled
+    assert coordinator._stored_data()["pause_pending"] is False
+    assert modes(coordinator) == []

@@ -228,7 +228,7 @@ def test_disabling_observation_clears_private_buffer():
 
 
 def test_restore_rejects_corrupt_optional_gross_fields():
-    for bad in ("invalid", -1, float("inf"), 301):
+    for bad in (True, "invalid", -1, float("inf"), 301):
         model = SourceObservation()
         model.restore(
             {
@@ -294,6 +294,12 @@ def test_restore_rejects_untrusted_observation_shapes_and_values():
             "version": 1,
             "binding": "test",
             "bins": {"0": {**valid_row, "seconds": -1}},
+            "events": [],
+        },
+        {
+            "version": 1,
+            "binding": "test",
+            "bins": {"0": {**valid_row, "seconds": True}},
             "events": [],
         },
         {"version": 1, "binding": None, "bins": {}, "events": []},

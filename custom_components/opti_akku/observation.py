@@ -76,13 +76,13 @@ class SourceObservation:
                 if not isinstance(row, dict) or not key.isdigit():
                     return
                 if any(
-                    finite(row.get(k)) is None or row[k] < 0
+                    isinstance(row.get(k), bool) or finite(row.get(k)) is None or row[k] < 0
                     for k in ("seconds", "native_ws", "legacy_ws", "absolute_difference_ws")
                 ):
                     return
                 for field in ("gross_seconds", "gross_absolute_difference_ws"):
                     item = row.get(field, 0)
-                    if not isinstance(item, (int, float)) or finite(item) is None or item < 0:
+                    if isinstance(item, bool) or not isinstance(item, (int, float)) or finite(item) is None or item < 0:
                         return
                 # Summed float durations may exceed a full bin by a rounding error.
                 if max(row["seconds"], row.get("gross_seconds", 0)) > 300 + DURATION_TOLERANCE_SECONDS:

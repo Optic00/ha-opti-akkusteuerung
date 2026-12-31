@@ -248,7 +248,13 @@ class DemandForecast:
             return
         # Summed float durations may exceed a fully covered double hour (DST) by
         # a rounding error. That is valid history, not a corrupt store.
-        self.cells = {key: [*map(float, row[:3]), min(float(row[3]), 7200.0)] for key, row in cells.items()}
+        # Energies follow the shortened duration, so the next restore accepts them too.
+        self.cells = {}
+        for key, row in cells.items():
+            base, heat, dhw, seconds = map(float, row)
+            seconds = min(seconds, 7200.0)
+            limit = 50000 * seconds
+            self.cells[key] = [min(base, limit), min(heat, limit), min(dhw, limit), seconds]
         self.fingerprint = value["fingerprint"]
         self.accuracy.restore(value.get("accuracy"))
         self.history.restore(value.get("history"))

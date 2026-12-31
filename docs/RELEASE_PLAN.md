@@ -1,6 +1,6 @@
 # Release-Plan: von Beta zur stabilen Version
 
-Stand: 06.12.2026, geprüft gegen `main` auf `4c7b4b6` (nach 2026.12-beta1).
+Stand: 31.12.2026, geprüft gegen `main` auf `0c0f4f8` (nach 2026.12-beta2).
 Der Befund in den Tabellen stammt vom 14.11.2026 (`9bf0107`, 2026.11-beta8);
 den aktuellen Stand fasst „Umsetzungsstand“ zusammen. Versionen zählen je
 Veröffentlichungsmonat (`JJJJ.MM-betaN`), siehe `docs/development.md`.
@@ -34,7 +34,7 @@ Was eine stabile Version noch aufhält, sind vor allem drei Dinge:
 
 ## Umsetzungsstand
 
-Stand 06.12.2026 (nach 2026.12-beta1):
+Stand 31.12.2026 (Vorbereitung 2026.12-beta3):
 
 - **Silber vollständig:** Mit #249 ist auch `log-when-unavailable` erfüllt.
 - **P0 offen:** #151 (SMA-Hardware und Ausfallverhalten) ist der längste Pfad.
@@ -43,7 +43,19 @@ Stand 06.12.2026 (nach 2026.12-beta1):
 - **Feature-Freeze ab 2026.12-beta2** (entschieden 05.12.2026). beta2 enthält
   die Fehlerkorrektur #277 (#278) und die Ladedrossel nach höchster Zellspannung (Schutz vor BMS-Überspannung). Der Fehler #276
   (Ladefenster endet an einer Mini-Spitze) folgt als Fehlerkorrektur. Ab beta2
-  nur noch Fehlerkorrekturen bis zur stabilen Version.
+  nur noch Fehlerkorrekturen bis zur stabilen Version. Begleitende Ergänzungen,
+  die eine Korrektur absichern oder beobachtbar machen, sind erlaubt (in beta3
+  die optionale Abrufzeit-Quelle aus #288 und die Schattenwert-Attribute aus
+  #285).
+- **2026.12-beta3** bündelt die Fehlerkorrekturen nach dem Freeze: #276 (#285,
+  geändertes Ladefenster, das auch die SMA-Standby-Reserve nutzt),
+  Prognosealter #264 (#288), Winter-Tor #289 (#290), Huawei #283 (#286) und #292
+  (#296), Max-SoC und EV-Sperre (#295) sowie SMA unter der Min. Ladeleistung
+  (#294). Die Erhaltungsladung #291 (#293) folgt nach beta3. Die Huawei- und
+  SMA-Korrekturen sind nicht an echter Hardware geprüft.
+- **CI-Pin:** `habluetooth` ist in den Test-Requirements auf die Version aus HAs
+  `package_constraints.txt` gepinnt, weil `habluetooth` 10.0 das Fixture-Setup
+  von `pytest-homeassistant-custom-component` bricht (#286).
 - **Preisquellen:** Tibber, Preisentitäten (seit 2026.12-beta1 auch das
   `data`-Attribut der HACS-Integration EPEX Spot, #279) und feste Zeitfenster.
 - **CI:** Getestet wird gegen HA 2026.9.1 (Mindestversion) und 2026.10.4. Ein
@@ -152,10 +164,10 @@ sofort mit `.1` korrigieren statt das Release zu ersetzen.
 
 ## Vorgeschlagene Reihenfolge
 
-Stand 05.12.2026; P1 und P3 (bis auf 3.4) sind erledigt.
+Stand 31.12.2026; P1 und P3 (bis auf 3.4) sind erledigt.
 
 1. Abnahmen aus #85 laufen parallel zu allem Folgenden, vor allem #151; sie sind der längste Pfad.
-2. 2026.12-beta2 mit der Fehlerkorrektur #277 (#278) und der Zellspannungs-Drossel; ab dann Feature-Freeze. #276 folgt als Fehlerkorrektur.
+2. 2026.12-beta2 mit der Fehlerkorrektur #277 (#278) und der Zellspannungs-Drossel; ab dann Feature-Freeze. 2026.12-beta3 mit den Fehlerkorrekturen danach (#276, #264, #289, #283, #292, #294, #295), die Erhaltungsladung #291 folgt.
 3. Unterstützungsumfang (0.3) im README festlegen, danach RC-Phase (0.2) mit Mindestlaufzeit auf einer echten Anlage.
 4. Wenn #85 abgehakt und die RC-Phase ohne neuen Befund durchlaufen ist: `.0` mit Freigabeprüfung.
 5. Danach die Restpunkte aus #264, geparkte Funktionen (#136, #137, #248/#250, #260), P2, 3.4 und Distribution.

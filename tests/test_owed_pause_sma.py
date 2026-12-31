@@ -406,3 +406,73 @@ async def test_huawei_enable_and_stop_during_a_running_pause(coordinator):  # no
     assert coordinator._device_released
     # The new session got its own pause; the older one did not settle its debt.
     assert coordinator.device.async_shutdown_control.await_count == 2
+
+
+async def test_permission_stays_with_its_inverter_across_a_clean_restart(hass, entry):  # noqa: F811
+    """The pause was confirmed on stop, so only the permission names the device."""
+    first = OptiCoordinator(hass, entry, device(), await hass.async_add_executor_job(StrategyEngine))
+    await first.async_restore()
+    await controlling(first)
+    await first.async_stop()
+    assert not first._pause_pending
+
+    second = OptiCoordinator(hass, entry, device(), await hass.async_add_executor_job(StrategyEngine))
+    second.device.async_probe.return_value = {
+        **second.device.async_probe.return_value, "serial_number": "987654321"}
+    await second.async_restore()
+    assert second.write_enabled
+    data = await cycles(second, 3)
+    assert modes(second) == []
+    assert data["identity_mismatch"] is True
+    second.device.async_probe.return_value["serial_number"] = "123456789"
+    await cycles(second, 3)
+    assert modes(second)
+    await second.async_stop()
+
+
+@pytest.mark.parametrize("phased", [False, True])
+async def test_restored_control_waits_until_its_debt_is_saved(hass, entry, phased):  # noqa: F811
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "serial_number": "123456789"})
+    c = OptiCoordinator(hass, entry, device(), await hass.async_add_executor_job(StrategyEngine))
+    type(c.device).PHASED = phased  # Mocks have a class of their own.
+    c._store.async_load = AsyncMock(return_value={"write_enabled": True, "writer_binding": c._writer_binding})
+    with patch.object(c._store, "_async_write_data", new=failing_write):
+        await c.async_restore()
+        data = await cycles(c, 2)
+        # Switching on again is no way around the failed save.
+        with raises_translated(HomeAssistantError, "state_not_saved"):
+            await c.async_set_write_enabled(True)
+    assert modes(c) == []
+    assert data["last_error"].startswith("Zustand nicht gespeichert")
+    data = await cycles(c, 1)
+    assert modes(c)
+    assert data["last_error"] is None
+    await c.async_stop()
+
+
+async def test_old_matching_state_does_not_hide_a_failed_write(coordinator):  # noqa: F811
+    await cycles(coordinator, 2)
+    coordinator._owe_pause()
+    await coordinator._store.async_save(coordinator._stored_data())
+    with patch.object(coordinator._store, "_async_write_data", new=failing_write):
+        assert not await coordinator._async_save_debt(coordinator._pause_binding)
+    assert await coordinator._async_save_debt(coordinator._pause_binding)
+
+
+async def test_replaced_inverter_is_released_for_another_entry(coordinator, hass):  # noqa: F811
+    await cycles(coordinator, 1)
+    coordinator.device.async_probe.return_value = {
+        **coordinator.device.async_probe.return_value, "serial_number": "987654321"}
+    await cycles(coordinator, 1)
+    assert hass.data["opti_akku_serial_owners"] == {"987654321": coordinator.entry.entry_id}
+
+
+async def test_unreadable_serial_number_is_named_as_such(coordinator):  # noqa: F811
+    await controlling(coordinator)
+    coordinator.device.async_probe.return_value = {
+        **coordinator.device.async_probe.return_value, "serial_number": None}
+    with patch.object(coordinator, "async_refresh", new=AsyncMock()):
+        await coordinator.async_set_write_enabled(False)
+    assert modes(coordinator) == []
+    assert "Seriennummer nicht lesbar" in coordinator._last_error
+    assert coordinator._pause_pending

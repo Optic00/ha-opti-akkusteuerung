@@ -246,7 +246,9 @@ def _as_of_slot(slots: Sequence[Slot], index: int, end: datetime, timezone: tzin
     """
     start = slots[index][0]
     if horizon is not None:
-        end = max(end, start + horizon)
+        # The strategy runs just after the slot starts, so the slot that
+        # begins exactly at the horizon counts.
+        end = max(end, start + horizon + timedelta(seconds=1))
     day = start.astimezone(timezone).date()
     known_from = datetime.combine(day, time.min, tzinfo=timezone).astimezone(UTC)
     known_to = datetime.combine(day + timedelta(days=2), time.min, tzinfo=timezone).astimezone(UTC)

@@ -186,6 +186,16 @@ async def test_fixed_tariff_plan_sees_the_peaks_of_the_day_after_tomorrow(hass):
         assert tariff_window(tariff, evening.replace(day=24, hour=hour))["status"] == "none"
 
 
+async def test_slot_starting_at_the_end_of_the_moving_horizon_counts(hass):
+    """#291 review: at 00:00:01 the 36 h horizon already includes the slot from 12:00."""
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    tariff = tariff_of(("00:00", 20.0), ("01:00", 29.0), ("10:00", 42.0), ("11:00", 29.0), ("15:00", 8.0),
+                       ("23:00", 29.0))
+    evening = datetime(2026, 11, 14, 23, 5, tzinfo=TZ)
+    assert tariff_window(tariff, evening)["status"] == "none"
+    assert tariff_window(tariff, datetime(2026, 11, 15, 0, 0, 1, tzinfo=TZ))["status"] == "none"
+
+
 def test_today_does_not_know_the_day_after_tomorrow_yet():
     prices = {"today": day_prices(32.0), "tomorrow": day_prices(32.0)}
     end = (local(14, 23, 5) + timedelta(hours=36)).isoformat()

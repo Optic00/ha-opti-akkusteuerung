@@ -18,24 +18,39 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   sofort und holt sie nach, sobald der Wechselrichter wieder schreibbereit ist.
   Bei Fehlern folgt der nächste Versuch frühestens nach zwei Minuten oder nach
   einem Neuladen. Vor dem Schreiben prüft Opti Akku die Seriennummer erneut,
-  damit die Pause kein anderes Gerät trifft. Der
-  Diagnosesensor heißt jetzt „Ausstehende Pause“ statt „Ausstehende
+  damit die Pause kein anderes Gerät trifft. Der Diagnosesensor heißt jetzt „Ausstehende Pause“ statt „Ausstehende
   Huawei-Pause“; bestehende Entitäts-IDs bleiben gleich.
 - **Gelerntes Verbrauchsprofil bleibt nach einem Neustart erhalten.** Eine
   Rundungsabweichung in der doppelten Stunde der Zeitumstellung konnte dazu
   führen, dass Opti Akku das gesamte gelernte Profil verwarf. Dasselbe betraf
   die Quellenbeobachtung bei jedem vollständig gefüllten 5-Minuten-Abschnitt.
-
 - **Schreibfreigabe wirkt erst nach dem Speichern.** Beim Einschalten speichert
   Opti Akku zuerst die später fällige Pause, dann darf der erste Befehl
   gesendet werden. Schlägt das Speichern fehl, etwa bei vollem Datenträger,
-  bleibt die Freigabe aus und Opti Akku nennt den Grund. Beim Entladen wartet die Integration außerdem eine noch
-  laufende Abschaltpause ab, bevor sie das Gerät freigibt.
-
+  bleibt die Freigabe aus und Opti Akku nennt den Grund. Beim Entladen
+  wartet die Integration außerdem eine noch laufende Abschaltpause ab, bevor sie
+  das Gerät freigibt.
 - **SMA ohne gespeicherte Seriennummer: keine Steuerung eines Ersatzgeräts.**
   Antwortet bei aktiver Freigabe ein anderer Wechselrichter, stoppt Opti Akku
   und meldet die geänderte Geräteidentität. Erst nach Aus- und erneutem
   Einschalten der Schreibfreigabe wird das neue Gerät gesteuert.
+- **Erhaltungsladung vor geplantem Netzladen, wenn der Akku unter die Standby-Reserve sinkt (#291).**
+  Die Standby-Reserve galt bei MinSOC ab Höhe der Reserve als erfüllt und sperrte sonst
+  nur das Entladen. Durch den Eigenverbrauch sank ein Akku trotz MinSOC 10 % von
+  9 auf 0 %, und das Netzladen begann 31 Minuten zu spät. Liegt der Ladestand
+  nachts vor geplantem Netzladen unter der Reserve, lädt Opti jetzt kurz aus dem
+  Netz bis 2 % darüber, höchstens bis maxsoc (Entscheidung `standby_charge`, nur SMA). In teuren Slots und
+  während einer E-Auto-Schnellladung wartet ihr Start, außer bei höchstens 1 %. Das soll
+  den Standby vermeiden, ist aber noch nicht an einer Anlage nachgewiesen. In Nächten ohne
+  geplantes Netzladen ändert sich nichts, Reserve 0 schaltet auch das aus. Die
+  Diagnose meldet `below_reserve` statt `minsoc_covers`, wenn der Ladestand
+  darunter liegt und nicht geladen wird, `charge_waiting`, solange sie wartet.
+- **Standby-Reserve kennt das Ladefenster unter der Einspeisevergütung (#287, Punkt 2).**
+  Sie meldete den ersten Slot vor Sonnenaufgang unter der Vergütung als geplant,
+  auch wenn die Strategie auf einen günstigeren Slot nach Sonnenaufgang wartet.
+  Jetzt gilt dieselbe Fensterregel wie in der Strategie. Slots, in denen die
+  Strategie wegen des Preisniveaus nicht vorlädt, zählen für die Standby-Reserve
+  ebenfalls nicht mehr als geplant. Der Rangschutz ist noch nicht umgestellt.
 
 ## [2026.12-beta3] - 2026-12-31
 

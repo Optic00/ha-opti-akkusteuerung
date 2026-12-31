@@ -533,7 +533,8 @@ Erneuerung nach 120 Sekunden nur neu, wenn sich ein tatsächlich wirksamer
 SMA-Registerwert ändert. Der Vergleich nutzt dieselbe Registerabbildung wie die
 Schreibfolge, einschließlich Begrenzung auf die Modellleistung und der
 Einschwingbegrenzung in **Akku Dynamisch**. Deren Ende gilt als Änderung, sobald
-es einen dieser Werte um mindestens eine Stufe ändert.
+es einen dieser Werte um mindestens eine Stufe ändert. Endet sie während eines
+Schreibvorgangs, schreibt der nächste Zyklus einmal zusätzlich.
 Leistungswerte zählen dabei in 50-W-Stufen; ob ein Lade- oder Entladefenster offen
 oder geschlossen ist, zählt exakt.
 Geschrieben wird immer der tatsächliche Wert. In **Akku Pause** löst etwa eine

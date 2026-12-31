@@ -5916,9 +5916,13 @@ async def test_settling_cap_ending_during_the_write_forces_a_fresh_write(coordin
         coordinator._last_signature = None
         signed.async_apply.side_effect = cap_ends
         await _cycle(coordinator, clock, False, control)
-        assert len(writes) == 2 and coordinator._last_signature is None
+        assert len(writes) == 2
+        # The limit drops right away: the command looks like the one decided
+        # before the write, but the registers still hold the uncapped values.
+        signed.async_apply.side_effect = original
+        cap["active"] = True
         await _cycle(coordinator, clock, False, control)
-        assert len(writes) == 3 and coordinator._last_signature == ("Akku Dynamisch", "full")
+        assert len(writes) == 3
         await _cycle(coordinator, clock, False, control)
         assert len(writes) == 3
 

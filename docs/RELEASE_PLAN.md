@@ -160,10 +160,10 @@ sofort mit `.1` korrigieren statt das Release zu ersetzen.
 
 ## Vorgeschlagene Reihenfolge
 
-Stand 05.12.2026; P1 und P3 (bis auf 3.4) sind erledigt.
+Stand 31.12.2026; P1 und P3 (bis auf 3.4) sind erledigt.
 
 1. Abnahmen aus #85 laufen parallel zu allem Folgenden, vor allem #151; sie sind der längste Pfad.
-2. 2026.12-beta2 mit der Fehlerkorrektur #277 (#278) und der Zellspannungs-Drossel; ab dann Feature-Freeze. 2026.12-beta3 mit den Fehlerkorrekturen danach (#276, #289, #283, #292, #294, #295), die Erhaltungsladung #291 folgt.
+2. 2026.12-beta2 mit der Fehlerkorrektur #277 (#278) und der Zellspannungs-Drossel; ab dann Feature-Freeze. 2026.12-beta3 mit den Fehlerkorrekturen danach (#276, #264, #289, #283, #292, #294, #295), die Erhaltungsladung #291 folgt.
 3. Unterstützungsumfang (0.3) im README festlegen, danach RC-Phase (0.2) mit Mindestlaufzeit auf einer echten Anlage.
 4. Wenn #85 abgehakt und die RC-Phase ohne neuen Befund durchlaufen ist: `.0` mit Freigabeprüfung.
 5. Danach die Restpunkte aus #264, geparkte Funktionen (#136, #137, #248/#250, #260), P2, 3.4 und Distribution.

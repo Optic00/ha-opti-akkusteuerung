@@ -48,12 +48,15 @@ def _instant(value: Any) -> datetime | None:
 
 
 def _price_periods(series: Any, now: datetime, timezone: Any) -> list[tuple[datetime, datetime, float]]:
-    """Rebuild the dated grid already validated by the source adapter."""
+    """Rebuild the dated grid already validated by the source adapter.
+
+    Only the standby reserve adds ``day_after_tomorrow``, for fixed tariffs.
+    """
     if not isinstance(series, Mapping):
         return []
     local_now = now.astimezone(timezone)
     periods: list[tuple[datetime, datetime, float]] = []
-    for offset, key in ((0, "today"), (1, "tomorrow")):
+    for offset, key in ((0, "today"), (1, "tomorrow"), (2, "day_after_tomorrow")):
         values = series.get(key)
         if not isinstance(values, (list, tuple)) or not values:
             continue

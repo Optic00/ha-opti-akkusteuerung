@@ -142,28 +142,57 @@ def test_slots_blocked_by_the_price_level_are_not_planned(hour):
     assert result["status"] == "none"
 
 
-@pytest.mark.parametrize(("cheap_end", "evening"), [
-    ("23:00", datetime(2026, 10, 23, 23, 5, tzinfo=TZ)),
-    ("22:45", datetime(2026, 3, 27, 23, 5, tzinfo=TZ)),
+def tariff_window(tariff, at, *, known=True, horizon_end=None, **overrides):
+    """Verdict for a fixed tariff as the coordinator asks for it; long horizon by default."""
+    midnight = at.replace(hour=0, minute=0) + timedelta(days=1)
+    prices = fixed_price_plan(tariff, at)[1]
+    if known:
+        prices["day_after_tomorrow"] = fixed_price_plan(tariff, midnight)[1]["tomorrow"]
+    now = at.astimezone(UTC)
+    rising = at.replace(hour=7, minute=40) + timedelta(days=1 if at.hour > 12 else 0)
+    return window(now=now, price_series=prices, sunrise=rising.isoformat(),
+                  horizon_end=(horizon_end or now + timedelta(hours=36)).isoformat(), **overrides)
+
+
+def tariff_of(*starts):
+    return [{"start": start, "end": starts[(i + 1) % len(starts)][0], "price": price}
+            for i, (start, price) in enumerate(starts)]
+
+
+@pytest.mark.parametrize(("cheap_end", "evening", "status"), [
+    ("23:00", datetime(2026, 10, 23, 23, 5, tzinfo=TZ), "planned"),
+    ("22:45", datetime(2026, 3, 27, 23, 5, tzinfo=TZ), "none"),
 ])
 @pytest.mark.parametrize("known", [True, False])
-async def test_fixed_tariff_plan_does_not_flip_at_midnight_before_a_clock_change(hass, cheap_end, evening, known):
+async def test_fixed_tariff_plan_does_not_flip_at_midnight_before_a_clock_change(
+        hass, cheap_end, evening, status, known):
     """#291 review: a fixed tariff knows the 25 or 23 hour day right after midnight."""
     await hass.config.async_set_time_zone("Europe/Berlin")
-    tariff = [{"start": a, "end": b, "price": p} for a, b, p in (
-        (cheap_end, "03:00", 45.0), ("03:00", "08:00", 22.0), ("08:00", "11:00", 45.0), ("11:00", cheap_end, 8.0))]
+    tariff = tariff_of((cheap_end, 45.0), ("03:00", 22.0), ("08:00", 45.0), ("11:00", 8.0))
+    end = evening + timedelta(hours=12)
+    assert (tariff_window(tariff, evening, known=known, horizon_end=end)["status"] == status) is known
+    after = evening.replace(hour=0) + timedelta(days=1)
+    assert tariff_window(tariff, after, horizon_end=end)["status"] == status
 
-    def status(at, tomorrow_prices):
-        return window(now=at.astimezone(UTC), price_series=fixed_price_plan(tariff, at)[1],
-                      horizon_end=(evening + timedelta(hours=12)).isoformat(),
-                      sunrise=(evening + timedelta(hours=8)).isoformat(),
-                      tomorrow_prices=tomorrow_prices)["status"]
 
-    midnight = evening.replace(hour=0, minute=0) + timedelta(days=1)
-    series = fixed_price_plan(tariff, midnight)[1]
-    prices = [*series["today"], *series["tomorrow"]] if known else None
-    same = status(evening, prices) == status(midnight + timedelta(minutes=5), None)
-    assert same is known
+async def test_fixed_tariff_plan_sees_the_peaks_of_the_day_after_tomorrow(hass):
+    """#291 review: the 36 h horizon reaches into that day, so its peaks count for tomorrow's slots."""
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    tariff = tariff_of(("00:00", 25.0), ("03:00", 22.0), ("08:00", 25.0), ("10:00", 45.0), ("11:00", 8.0),
+                       ("23:00", 45.0))
+    evening = datetime(2026, 10, 23, 23, 5, tzinfo=TZ)
+    assert tariff_window(tariff, evening)["status"] == "none"
+    for hour in (0, 3):
+        assert tariff_window(tariff, evening.replace(day=24, hour=hour))["status"] == "none"
+
+
+def test_today_does_not_know_the_day_after_tomorrow_yet():
+    prices = {"today": day_prices(32.0), "tomorrow": day_prices(32.0)}
+    end = (local(14, 23, 5) + timedelta(hours=36)).isoformat()
+    late = {**prices, "day_after_tomorrow": day_prices(32.0, ((7, 0), (9, 0), 60.0))}
+    assert window(price_series=prices, horizon_end=end)["status"] == "none"
+    # From midnight on the peak is known: the first slot of tomorrow counts, not the current one.
+    assert window(price_series=late, horizon_end=end)["at"] == local(15, 0, 0).isoformat()
 
 
 PLANNED = {"status": "planned", "at": local(15, 2, 0).isoformat(), "kind": "grid_precharge"}

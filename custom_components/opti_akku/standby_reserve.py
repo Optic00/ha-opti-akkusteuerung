@@ -35,9 +35,9 @@ only the generic connection alert.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import replace
-from datetime import datetime, tzinfo
+from datetime import datetime, timedelta, tzinfo
 from typing import Any
 
 from .ambitious_precharge import DECISION as AMBITIOUS_DECISION
@@ -45,7 +45,7 @@ from .ambitious_precharge import OVERRIDABLE_DECISIONS
 from .arbitrage import DISCHARGING_MODES, _instant, _price_periods
 from .battery_model import BatteryModel
 from .peak_rank import HOLD_DECISION as PEAK_RANK_HOLD_DECISION
-from .peak_rank import _below_feed_in, _classify, _hour_start, _number, _refill
+from .peak_rank import _below_feed_in, _number, _refill
 
 STANDBY_RESERVE_DECISION = "standby_reserve"
 STANDBY_CHARGE_DECISION = "standby_charge"
@@ -68,6 +68,8 @@ CRITICAL_SOC = 1.0
 CHARGE_LEVELS = frozenset({"VERY_CHEAP", "CHEAP", "NORMAL"})
 # Fallback of the peak reserve template for a missing surcharge setting.
 FALLBACK_SURCHARGE_CT = 10.0
+# opti_peak_reserve_soc: horizont_max.
+LONG_HORIZON = timedelta(hours=36)
 # Largest PV or battery power (W) still consistent with an idle inverter, as
 # alerts.STANDBY_IDLE_W.
 IDLE_W = 50.0
@@ -89,7 +91,6 @@ def next_grid_charge(
     battery_model: BatteryModel,
     load_hours: Any = None,
     fallback_load_kw: Any = None,
-    tomorrow_prices: Sequence[float] | None = None,
 ) -> dict[str, Any]:
     """First possible grid charge window before ``sunrise``; never raises.
 
@@ -97,7 +98,8 @@ def next_grid_charge(
     branches of decisions.yaml slot by slot. Future SoC and forecast score are
     unknown, so a possible window counts: near the reserve the SoC condition
     holds anyway, and a wrong guess only keeps a few percent in the battery.
-    ``tomorrow_prices``: all prices known from midnight on, for a fixed tariff.
+    For a fixed tariff ``price_series`` also holds ``day_after_tomorrow``: the
+    strategy knows those prices from midnight on.
     """
     if not grid_charging:
         return {"status": "grid_charging_off"}
@@ -112,12 +114,14 @@ def next_grid_charge(
     feed_in = value if (value := _number(feed_in_ct)) is not None else 0
     surcharge = _number(surcharge_ct)
     spread = value if (value := _number(spread_ct)) is not None else 10
+    # The long horizon of the template (now + 36 h) moves on until that slot.
+    horizon = LONG_HORIZON if end >= now + LONG_HORIZON - timedelta(minutes=5) else None
     # Grid charging below the feed-in tariff does not depend on a peak (first
     # branch of decisions.yaml), only on its charging window (#287).
     below_feed_in = _below_feed_in(
         periods, current, end, rising, timezone, feed_in=feed_in, spread=spread,
         surcharge=surcharge if surcharge is not None else FALLBACK_SURCHARGE_CT, model=battery_model,
-        tomorrow_prices=tomorrow_prices)
+        horizon=horizon)
     if below_feed_in is not None:
         return {"status": "planned", "at": periods[below_feed_in][0].isoformat(),
                 "kind": "grid_below_feed_in", "sunrise": rising.isoformat()}
@@ -126,16 +130,10 @@ def next_grid_charge(
         return {"status": "none", "sunrise": rising.isoformat()}
     if surcharge is None:
         return {"status": "data_missing", "detail": "surcharge"}
-    window_start = _hour_start(now, timezone)
-    window = [i for i, slot in enumerate(periods) if window_start <= slot[0] < end]
-    window_min = min(periods[i][2] for i in window) if window else None
-    peaks, _stored, percentile = _classify(
-        periods, window, now, prices=[slot[2] for slot in periods], window_min=window_min,
-        surcharge=surcharge, model=battery_model, spread=spread)
     refill = _refill(
-        periods, peaks, current, end, timezone, grid=True, spread=spread,
+        periods, set(), current, end, timezone, grid=True, spread=spread,
         # The feed-in branch is decided above; only precharging is left.
-        feed_in=float("-inf"), as_of_slot=True, tomorrow_prices=tomorrow_prices,
+        feed_in=float("-inf"), as_of_slot=True, horizon=horizon,
         maxsoc=value if (value := _number(maxsoc)) is not None else 95,
         surcharge=surcharge, charging=False, model=battery_model, load_hours=load_hours,
         fallback_load_kw=value if (value := _number(fallback_load_kw)) is not None and value > 0 else 0.8,

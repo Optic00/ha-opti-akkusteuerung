@@ -28,7 +28,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime, tzinfo
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from math import isfinite
 from typing import Any
 
@@ -235,24 +235,29 @@ def _window_minimum(slots: Sequence[Slot], view: Sequence[int], index: int, own_
     return round(min(before_peak), 2) if before_peak else None
 
 
-def _prices_as_of_slot(slots: Sequence[Slot], index: int, timezone: tzinfo,
-                       tomorrow_prices: Sequence[float] | None = None) -> list[float]:
-    """Prices the template will know in that slot.
+def _as_of_slot(slots: Sequence[Slot], index: int, end: datetime, timezone: tzinfo,
+                horizon: timedelta | None) -> tuple[list[float], list[int], datetime]:
+    """Prices, window and horizon end the template will have in that slot.
 
-    After midnight the price series starts with that slot's day, so today's
-    prices do not count for the percentiles of a slot of tomorrow. A fixed
-    tariff then knows the day after as well: ``tomorrow_prices`` holds all
-    prices of its series as of tomorrow.
+    The template knows the prices of that slot's day and the day after. So
+    today's prices do not count for a slot of tomorrow, and the third day of a
+    fixed tariff counts only from tomorrow on. ``horizon``: length of a horizon
+    that moves on with the time; ``None`` for a fixed ``end``.
     """
-    day = slots[index][0].astimezone(timezone).date()
-    if tomorrow_prices is not None and day > slots[0][0].astimezone(timezone).date():
-        return list(tomorrow_prices)
-    return [slot[2] for slot in slots if slot[0].astimezone(timezone).date() >= day]
+    start = slots[index][0]
+    if horizon is not None:
+        end = max(end, start + horizon)
+    day = start.astimezone(timezone).date()
+    known_from = datetime.combine(day, time.min, tzinfo=timezone).astimezone(UTC)
+    known_to = datetime.combine(day + timedelta(days=2), time.min, tzinfo=timezone).astimezone(UTC)
+    hour = _hour_start(start, timezone)
+    prices = [slot[2] for slot in slots if known_from <= slot[0] < known_to]
+    return prices, [i for i, slot in enumerate(slots) if hour <= slot[0] < min(end, known_to)], end
 
 
 def _below_feed_in(slots: Sequence[Slot], first: int, end: datetime, before: datetime, timezone: tzinfo, *,
                    feed_in: float, spread: float, surcharge: float, model: BatteryModel,
-                   tomorrow_prices: Sequence[float] | None = None) -> int | None:
+                   horizon: timedelta | None = None) -> int | None:
     """First slot starting before ``before`` in which decisions.yaml charges below the feed-in tariff.
 
     That branch needs no peak ahead, but it waits for the charging window: the
@@ -264,11 +269,9 @@ def _below_feed_in(slots: Sequence[Slot], first: int, end: datetime, before: dat
             return None
         if slots[index][2] >= feed_in:
             continue
-        hour = _hour_start(slots[index][0], timezone)
-        view = [i for i in range(len(slots)) if hour <= slots[i][0] < end]
+        prices, view, _end = _as_of_slot(slots, index, end, timezone, horizon)
         minimum = None
         if view:
-            prices = _prices_as_of_slot(slots, index, timezone, tomorrow_prices)
             own_peaks, _percentile_peaks = _peaks_from_own_slot(
                 slots, view, index, prices=prices, surcharge=surcharge, spread=spread, model=model)
             minimum = _window_minimum(slots, view, index, own_peaks, spread=spread, model=model)
@@ -282,7 +285,7 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
             surcharge: float, charging: bool, model: BatteryModel,
             load_hours: Any = None, fallback_load_kw: float = 0.8,
             as_of_slot: bool = False,
-            tomorrow_prices: Sequence[float] | None = None) -> tuple[int, str] | None:
+            horizon: timedelta | None = None) -> tuple[int, str] | None:
     """Erstes mögliches Netzladefenster, kein belastbarer Refill.
 
     Mirrors the grid branches of decisions.yaml as seen from that slot. Like
@@ -294,7 +297,7 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
     after the last peak protects nothing and does not count.
 
     ``as_of_slot`` (standby reserve, #291) judges each slot with the prices
-    known then and applies the price level block of the precharge branch
+    and the ``horizon`` known then, ignores ``peaks`` and applies the price level block of the precharge branch
     (``vorlade_sperre``). The peak rank check does neither yet (#287).
     """
     if not grid:
@@ -305,11 +308,14 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
         if not as_of_slot and not any(index <= i < limit for i in peaks):
             break
         price = slots[index][2]
-        prices = _prices_as_of_slot(slots, index, timezone, tomorrow_prices) if as_of_slot else all_prices
-        if as_of_slot and _peak_percentile(sorted(prices), price) >= PEAK_PERCENTILE:
-            continue  # EXPENSIVE or VERY_EXPENSIVE: the strategy does not precharge.
-        hour = _hour_start(slots[index][0], timezone)
-        view = [i for i in range(limit) if slots[i][0] >= hour]
+        if as_of_slot:
+            prices, view, view_end = _as_of_slot(slots, index, end, timezone, horizon)
+            if _peak_percentile(sorted(prices), price) >= PEAK_PERCENTILE:
+                continue  # EXPENSIVE or VERY_EXPENSIVE: the strategy does not precharge.
+        else:
+            hour = _hour_start(slots[index][0], timezone)
+            prices, view_end = all_prices, end
+            view = [i for i in range(limit) if slots[i][0] >= hour]
         # Window, peak-slot block and peak averages as the template sees them
         # in that slot: classified from its own full hour, not from now (#276).
         own_peaks, own_percentile = _peaks_from_own_slot(
@@ -326,7 +332,7 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
         for i in view:
             if i not in future_peaks:
                 continue
-            seconds = (min(slots[i][1], end) - max(slots[i][0], slots[index][0])).total_seconds()
+            seconds = (min(slots[i][1], view_end) - max(slots[i][0], slots[index][0])).total_seconds()
             if seconds > 0:
                 weights.append((slots[i][2], _load_kw(load_hours, slots[i][0], fallback_load_kw) * seconds))
         total = sum(w for _p, w in weights)

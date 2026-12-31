@@ -2465,13 +2465,14 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return changed, {**report, "quantile": cfg["quantile"], "min_gain_ct": cfg["min_gain_ct"],
                          "controls_battery": controls}
 
-    def _fixed_tariff_prices_from_midnight(self, now) -> list[float] | None:
-        """All prices of a fixed tariff known tomorrow; other providers know only that day."""
-        if self.entry.options.get("price_provider") != "fixed_windows":
-            return None
+    def _standby_price_series(self, result, now) -> dict[str, Any] | None:
+        """Price series; a fixed tariff adds the day the strategy knows from midnight on."""
+        series = result.attributes.get("sensor.opti_price_series")
+        if self.entry.options.get("price_provider") != "fixed_windows" or not series:
+            return series
         tomorrow = dt_util.start_of_local_day(dt_util.as_local(now)) + timedelta(days=1)
-        _current, series, _period = fixed_price_plan(self.entry.options.get("price_windows"), tomorrow)
-        return [*series["today"], *series["tomorrow"]]
+        _current, following, _period = fixed_price_plan(self.entry.options.get("price_windows"), tomorrow)
+        return {**series, "day_after_tomorrow": following["tomorrow"]}
 
     def _apply_standby_reserve(self, result, now, ambitious=None):
         """Keep an SMA STP SE awake until a grid charge planned tonight (#222)."""
@@ -2481,7 +2482,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             settings = self.settings
             window = next_grid_charge(
                 now=now, timezone=dt_util.DEFAULT_TIME_ZONE,
-                price_series=result.attributes.get("sensor.opti_price_series"),
+                price_series=self._standby_price_series(result, now),
                 horizon_end=peak.get("horizont_ende"), sunrise=sun_attributes.get("next_rising"),
                 grid_charging=settings.get("input_boolean.opti_prognose_netzladen") is True,
                 peak_reserve_active=result.states.get("binary_sensor.opti_peak_reserve_aktiv") == "on",
@@ -2492,7 +2493,6 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 battery_model=self._battery_model,
                 load_hours=(result.attributes.get("sensor.opti_peak_load_profile") or {}).get("hours"),
                 fallback_load_kw=settings.get("input_number.opti_peak_verbrauch_kw"),
-                tomorrow_prices=self._fixed_tariff_prices_from_midnight(now),
             )
             if ambitious:
                 window = ambitious_precharge.standby_window(ambitious, window)

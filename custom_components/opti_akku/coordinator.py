@@ -813,11 +813,12 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             values = [states.get(f"binary_sensor.opti_ev_lp{i}_schnell") for i in (1, 2)]
             # Without any EV source the strategy sees both charge points as off
             # and does not lock; keep that for manual modes with strategy on.
-            if not configured and self.strategy_enabled:
-                self._manual_ev_latched = False
-                self._manual_ev_clear_since = None
-            elif not configured or any(value != "off" for value in values):
+            # A half configured charge point is unavailable, not off, and locks.
+            if any(value != "off" for value in values) or not configured and not self.strategy_enabled:
                 self._manual_ev_latched = True
+                self._manual_ev_clear_since = None
+            elif not configured:
+                self._manual_ev_latched = False
                 self._manual_ev_clear_since = None
             elif self._manual_ev_latched:
                 self._manual_ev_clear_since = self._manual_ev_clear_since or now

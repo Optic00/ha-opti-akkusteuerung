@@ -2071,6 +2071,11 @@ async def test_manual_with_strategy_ignores_ev_lock_without_ev_source(coordinato
     coordinator._manual_ev_latched = True
     assert (await coordinator._async_update_data())["mode"] == "Akku schnell Entladen"
     assert not coordinator._manual_ev_latched
+    # A half configured charge point is no usable source, so it locks.
+    hass.config_entries.async_update_entry(coordinator.entry, options={
+        **coordinator.entry.options,
+        "sources": {"house_consumption": "sensor.house", "ev1_charging": "binary_sensor.ev"}})
+    assert (await coordinator._async_update_data())["mode"] == "Akku nur Laden"
 
 
 async def test_invalid_plant_options_are_diagnosed_without_profile_exception(coordinator, hass):

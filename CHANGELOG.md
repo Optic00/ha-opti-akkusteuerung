@@ -10,6 +10,13 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **SMA lädt auch, wenn die berechnete Ladeleistung unter der Min. Ladeleistung
+  liegt.** Bisher schloss der SMA-Adapter dann das Ladefenster ganz. Mit einer
+  Min. Ladeleistung über 0 W konnte das Balancing bei hohem Ladestand stehen
+  bleiben, und in „Akku Dynamisch“ war das Laden bei einem Wert über 500 W in
+  den ersten 330 Sekunden gesperrt. Jetzt entfällt in diesem Fall nur die
+  Mindestleistung, die berechnete Leistung bleibt die Obergrenze. Der Standard
+  0 W war nicht betroffen.
 - **Huawei schaltet in „nur PV“-Entscheidungen das Netzladen nicht mehr frei (#283).**
   Mit der Option „Netzladen im Eigenverbrauch für zusätzliche AC-Erzeuger
   zulassen“ schaltete die Huawei-Steuerung den Netzladen-Schalter auch dann ein,

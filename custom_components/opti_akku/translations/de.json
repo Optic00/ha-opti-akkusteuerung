@@ -2300,6 +2300,9 @@
     "identity_unconfirmed": {
       "message": "Ohne bestätigte Geräteidentität bleibt die Schreibfreigabe gesperrt."
     },
+    "control_waits_for_save": {
+      "message": "Die Steuerung wartet: Home Assistant konnte den Zustand noch nicht speichern. Opti Akku versucht es weiter. Speicherplatz und Protokoll prüfen."
+    },
     "state_not_saved": {
       "message": "Die Schreibfreigabe bleibt aus: Home Assistant konnte den Zustand nicht speichern. Speicherplatz und Protokoll prüfen."
     },

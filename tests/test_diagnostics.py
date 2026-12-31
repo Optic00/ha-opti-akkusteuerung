@@ -232,6 +232,7 @@ async def test_diagnostics_handles_first_refresh_without_data(hass):
         "command_confirmation": None,
         "command_evidence": {},
         "pause_pending": False,
+        "state_unsaved": False,
         "control_inactive": False,
         "write_restore_blocked": None,
         "control_release": None,

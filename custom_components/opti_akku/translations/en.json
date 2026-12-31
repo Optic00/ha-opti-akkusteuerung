@@ -2300,6 +2300,9 @@
     "identity_unconfirmed": {
       "message": "Write access stays locked until the device identity is confirmed."
     },
+    "control_waits_for_save": {
+      "message": "Control stays on hold: Home Assistant could not save the state yet. Opti Akku keeps trying. Check disk space and the log."
+    },
     "state_not_saved": {
       "message": "Write access stays off: Home Assistant could not save the state. Check disk space and the log."
     },

@@ -18,7 +18,8 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   sofort und holt sie nach, sobald der Wechselrichter wieder schreibbereit ist.
   Bei Fehlern folgt der nächste Versuch frühestens nach zwei Minuten oder nach
   einem Neuladen. Vor dem Schreiben prüft Opti Akku die Seriennummer erneut,
-  damit die Pause kein anderes Gerät trifft. Der Diagnosesensor heißt jetzt „Ausstehende Pause“ statt „Ausstehende
+  damit die Pause kein anderes Gerät trifft. Der
+  Diagnosesensor heißt jetzt „Ausstehende Pause“ statt „Ausstehende
   Huawei-Pause“; bestehende Entitäts-IDs bleiben gleich.
 - **Gelerntes Verbrauchsprofil bleibt nach einem Neustart erhalten.** Eine
   Rundungsabweichung in der doppelten Stunde der Zeitumstellung konnte dazu
@@ -27,7 +28,9 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 - **Schreibfreigabe wirkt erst nach dem Speichern.** Beim Einschalten speichert
   Opti Akku zuerst die später fällige Pause, dann darf der erste Befehl
   gesendet werden. Schlägt das Speichern fehl, etwa bei vollem Datenträger,
-  bleibt die Freigabe aus und Opti Akku nennt den Grund. Beim Entladen
+  bleibt die Freigabe aus und Opti Akku nennt den Grund. Auch das Ausschalten
+  wird nachgewiesen gespeichert, sonst wäre die Freigabe nach einem Neustart
+  wieder an; bis dahin erscheint eine Meldung. Beim Entladen
   wartet die Integration außerdem eine noch laufende Abschaltpause ab, bevor sie
   das Gerät freigibt.
 - **SMA ohne gespeicherte Seriennummer: keine Steuerung eines Ersatzgeräts.**

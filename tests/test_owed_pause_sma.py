@@ -6,12 +6,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.storage import Store
 from homeassistant.util.file import WriteError
 
 from custom_components.opti_akku.coordinator import OptiCoordinator
 from custom_components.opti_akku.device import StaleCommandError
 from custom_components.opti_akku.engine import StrategyEngine
-from tests.test_coordinator import coordinator, device, entry, raises_translated  # noqa: F401
+from tests.test_coordinator import _huawei_coordinator, coordinator, device, entry, raises_translated  # noqa: F401
 
 FAST_CHARGE = "Akku schnell Laden"
 PAUSE = "Akku Pause"
@@ -440,8 +441,9 @@ async def test_restored_control_waits_until_its_debt_is_saved(hass, entry, phase
         await c.async_restore()
         data = await cycles(c, 2)
         # Switching on again is no way around the failed save.
-        with raises_translated(HomeAssistantError, "state_not_saved"):
+        with raises_translated(HomeAssistantError, "control_waits_for_save"):
             await c.async_set_write_enabled(True)
+    assert data["state_unsaved"] is True
     assert modes(c) == []
     assert data["last_error"].startswith("Zustand nicht gespeichert")
     data = await cycles(c, 1)
@@ -476,3 +478,58 @@ async def test_unreadable_serial_number_is_named_as_such(coordinator):  # noqa: 
     assert modes(coordinator) == []
     assert "Seriennummer nicht lesbar" in coordinator._last_error
     assert coordinator._pause_pending
+
+
+async def test_unsaved_disable_is_reported_and_repeated(coordinator):  # noqa: F811
+    """Otherwise a restart would silently bring write access back."""
+    await controlling(coordinator)
+    with patch.object(coordinator._store, "_async_write_data", new=failing_write):
+        await coordinator.async_set_write_enabled(False)
+        assert (await cycles(coordinator, 1))["state_unsaved"] is True
+    assert (await cycles(coordinator, 2))["state_unsaved"] is False
+    stored = await Store(coordinator.hass, 1, coordinator._store.key, private=True).async_load()
+    assert stored["write_enabled"] is False
+
+
+async def test_huawei_sends_not_even_a_pause_before_the_debt_is_saved(hass, entry):  # noqa: F811
+    c, dev = await _huawei_coordinator(hass, entry)
+    try:
+        c._debt_saved = False
+        c._last_signature = c._last_apply = c._applied_mode = None
+        dev.last_read_errors = {"grid_power_w": "missing_or_stale"}
+        with patch.object(c._store, "_async_write_data", new=failing_write):
+            assert (await c._async_update_data())["state_unsaved"] is True
+            assert not c._failsafe_pause_possible({"write_ready": True})
+        dev.async_apply.assert_not_awaited()
+        await c._async_update_data()
+        assert [call.args[0] for call in dev.async_apply.await_args_list] == [PAUSE]
+    finally:
+        await c.async_stop()
+
+
+async def test_disable_names_a_debt_restored_without_a_serial(hass, entry):  # noqa: F811
+    c = await restored(hass, entry, {"write_enabled": True, "writer_binding": ["127.0.0.1", 15020, 3, None]})
+    with patch.object(c, "_async_record_debt", new=AsyncMock(return_value=False)):
+        await cycles(c, 1)
+        assert c._pause_serial() is None
+        await c.async_set_write_enabled(False)
+    assert modes(c) == [PAUSE]
+    assert not c._pause_pending
+    await c.async_stop()
+
+
+async def test_unreadable_store_counts_as_unsaved(coordinator):  # noqa: F811
+    coordinator._owe_pause()
+    with patch.object(Store, "async_load", side_effect=HomeAssistantError("unreadable")):
+        assert not await coordinator._async_save_debt(coordinator._pause_binding)
+    assert await coordinator._async_save_debt(coordinator._pause_binding)
+
+
+async def test_unreadable_configured_serial_is_no_replacement(hass, entry):  # noqa: F811
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "serial_number": "123456789"})
+    c = await restored(hass, entry, {})
+    c.device.async_probe.return_value = {**c.device.async_probe.return_value, "serial_number": None}
+    data = await cycles(c, 1)
+    assert data["online"] is False
+    assert data["identity_mismatch"] is False
+    await c.async_stop()

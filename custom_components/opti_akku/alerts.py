@@ -27,6 +27,7 @@ MAX_SOURCE_DETAILS = 5
 GRID_CHARGE_STANDBY_SECONDS = 120
 GRID_CHARGE_STANDBY_ISSUE = "grid_charge_standby"
 MESSAGES = {
+    "storage": ("Zustand nicht gespeichert. Eine eingeschaltete Steuerung wartet; eine ausgeschaltete Schreibfreigabe kann nach einem Neustart wieder an sein. Opti Akku versucht es weiter. Speicherplatz und Home-Assistant-Protokoll prüfen.", "State not saved. Enabled control is on hold; write access that was switched off may be on again after a restart. Opti Akku keeps trying. Check disk space and the Home Assistant log."),
     "pause": ("Pause nicht bestätigt. Der letzte Steuerbefehl kann am Gerät weiterwirken; automatische Nachholung nur bei unverändertem Gerät und bestätigtem Einzelzugriff.", "Pause is unconfirmed. The last control command may remain active on the device; automatic retry requires the unchanged device and confirmed single-writer access."),
     "connection": ("Wechselrichter nicht erreichbar oder noch nicht betriebsbereit. Gerätebereitschaft und Verbindung prüfen: bei SMA die Modbus-Einstellungen, bei Huawei die Huawei-Solar-Integration.", "Inverter offline or not yet ready. Check device readiness and connection: Modbus settings for SMA, or the Huawei Solar integration for Huawei."),
     "block": ("Lade-/Entladesperre wird verletzt", "Charge/discharge restriction violated"),
@@ -229,6 +230,7 @@ class HealthAlerts:
         }
         problems = {
             "pause": data.get("pause_pending") is True,
+            "storage": data.get("state_unsaved") is True,
             "connection": not data.get("online", False) or (recovering and not standby),
             "block": writing and states.get("binary_sensor.opti_block_violation") == "on",
             "write": writing and (
@@ -266,7 +268,7 @@ class HealthAlerts:
                 if startup_grace and price_only:
                     continue
                 # The internal-error grace period lives in the coordinator.
-                delay = 0 if key in ("block", "write", "pause", "internal") else CONTROL_INACTIVE_SECONDS if key == "control" else 60
+                delay = 0 if key in ("block", "write", "pause", "storage", "internal") else CONTROL_INACTIVE_SECONDS if key == "control" else 60
                 # A rounded sensor may briefly exceed its age limit while
                 # upstream data is healthy. The source error sensor stays live.
                 if key == "sources":

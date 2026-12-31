@@ -648,7 +648,10 @@ diese Pause vorher abwarten oder die Bestätigung in den Optionen entfernen.
 Wurde ein SMA-Wechselrichter ausgetauscht, wird die alte Pause nicht nachgeholt;
 das alte Gerät dann selbst prüfen. Lässt sich die offene Pause keinem Gerät
 zuordnen, bleibt sie angezeigt, bis die Schreibfreigabe erneut ein- und
-ausgeschaltet wurde. Auch eine bestätigte Pause ist
+ausgeschaltet wurde. Kann Home Assistant den Zustand nicht speichern, etwa bei
+vollem Datenträger, erscheint eine Meldung: Eine wiederhergestellte Steuerung
+sendet bis dahin keinen Befehl, und ein Ausschalten kann nach einem Neustart
+verloren sein. Opti Akku wiederholt das Speichern in jedem Abruf. Auch eine bestätigte Pause ist
 keine nachgewiesene dauerhafte Sperre. Ob und wann der Wechselrichter nach einem
 Timeout oder HA-Ausfall seine Eigenregelung übernimmt, wurde nicht unabhängig
 nachgewiesen. Der Diagnosesensor **Rückgabe an Gerätesteuerung** zeigt diese

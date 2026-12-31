@@ -807,7 +807,12 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             states["sun.sun"] = "unavailable"
 
     def _add_manual_ev_safety(self, states: dict, now: datetime) -> None:
-        """Keep EV safety independent from strategy evaluation and its timers."""
+        """Keep EV safety independent from strategy evaluation and its timers.
+
+        With the strategy on, its own EV state stays untouched for automatic
+        decisions; it only keeps an existing lock when a source fails. Manual
+        modes read the latch here, which also locks on missing source data.
+        """
         if not self.settings["input_boolean.opti_ev_akku_pause"]:
             self._manual_ev_latched = False
             self._manual_ev_clear_since = None
@@ -815,15 +820,22 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             source_map = self.entry.options.get("sources", {})
             configured = any(source_map.get(f"ev{i}_mode") and source_map.get(f"ev{i}_charging") for i in (1, 2))
             values = [states.get(f"binary_sensor.opti_ev_lp{i}_schnell") for i in (1, 2)]
-            if not configured or any(value != "off" for value in values):
+            # Without any EV source the strategy sees both charge points as off
+            # and does not lock; keep that for manual modes with strategy on.
+            # A half configured charge point is unavailable, not off, and locks.
+            if any(value != "off" for value in values) or not configured and not self.strategy_enabled:
                 self._manual_ev_latched = True
+                self._manual_ev_clear_since = None
+            elif not configured:
+                self._manual_ev_latched = False
                 self._manual_ev_clear_since = None
             elif self._manual_ev_latched:
                 self._manual_ev_clear_since = self._manual_ev_clear_since or now
                 if (now - self._manual_ev_clear_since).total_seconds() >= 300:
                     self._manual_ev_latched = False
                     self._manual_ev_clear_since = None
-        states["binary_sensor.opti_ev_schnellladung"] = "on" if self._manual_ev_latched else "off"
+        if not self.strategy_enabled:
+            states["binary_sensor.opti_ev_schnellladung"] = "on" if self._manual_ev_latched else "off"
 
     def _add_manual_cell_safety(self, states: dict, now: datetime) -> None:
         """Mirror the cell debounce/hold without evaluating strategy timers.
@@ -916,7 +928,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 discharge_allowed = False
                 reasons.append("Zellspannungs-Reserve sperrt manuelle Entladung")
             ev_blocked = (self.settings["input_boolean.opti_ev_akku_pause"]
-                          and states.get("binary_sensor.opti_ev_schnellladung") == "on")
+                          and (self._manual_ev_latched
+                               or states.get("binary_sensor.opti_ev_schnellladung") == "on"))
             if ev_blocked:
                 discharge_allowed = False
                 reasons.append("EV-Ladung sperrt die Entladung des Hausakkus")
@@ -1315,7 +1328,10 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         previous_mode = previous_data.get("mode", "Akku Pause")
         if (
             (previous_data.get("decision_id") == "arbitrage_hold"
-             and previous_mode == "Akku nur Laden")
+             # The hold pauses by itself at Max SoC; a safety pause stays visible.
+             and (previous_mode == "Akku nur Laden"
+                  or previous_mode == "Akku Pause"
+                  and (previous_data.get("arbitrage_estimate") or {}).get("hold_status") == "holding"))
             or (previous_data.get("decision_id") == PEAK_RANK_HOLD_DECISION
                 and previous_mode in ("Akku nur Laden", "Akku Pause"))
             # Neither may the engine's hysteresis continue the grid charge or hold
@@ -1479,15 +1495,16 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for key, name in PERSISTED_LATCH_ATTRIBUTES
         }
         previous_manual_cell = (self._manual_cell_latched, self._manual_cell_reserve_v)
+        previous_manual_ev = self._manual_ev_latched
         previous_cell_stage = self._cell_throttle_hold.stage if self._cell_throttle_hold else 0
         def evaluate():
             result = self.engine.evaluate(states, attributes, dt_util.as_local(now))
             return result, self.engine.snapshot()
 
+        self._add_manual_ev_safety(states, now)
         if self.strategy_enabled:
             result, self._engine_snapshot = await self.hass.async_add_executor_job(evaluate)
         else:
-            self._add_manual_ev_safety(states, now)
             self._add_manual_cell_safety(states, now)
             result = Evaluation(states, attributes, "Beobachtung", "Strategie deaktiviert", {})
         engine_base_mode = result.mode
@@ -1953,6 +1970,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             not in (None, previous)
             for (key, name), previous in previous_latch_attributes.items()
         ) or previous_manual_cell != (self._manual_cell_latched, self._manual_cell_reserve_v) or (
+            previous_manual_ev != self._manual_ev_latched) or (
             previous_cell_stage != (self._cell_throttle_hold.stage if self._cell_throttle_hold else 0))
         self._schedule_routine_save(monotonic_now, force=latch_changed)
         return data
@@ -2419,9 +2437,14 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 report, price_series=result.attributes.get("sensor.opti_price_series"),
                 current_price_ct=result.states.get("sensor.opti_price_current_ct_kwh"),
                 now=now, timezone=dt_util.DEFAULT_TIME_ZONE)
+            soc, maximum = finite(states.get("sensor.opti_soc")), finite(settings.get("input_number.maxsoc"))
+            # PV balancing and its hold window may charge above Max SoC.
+            capped = (soc is not None and maximum is not None and soc >= maximum
+                      and result.states.get("sensor.opti_balancing_watchdog") != "pv"
+                      and result.states.get("binary_sensor.opti_balancing_haltefenster_aktiv") != "on")
             changed = ambitious_precharge.apply(
                 result, report, eligible=self.strategy_enabled and self.manual_mode is None,
-                timezone=dt_util.DEFAULT_TIME_ZONE)
+                timezone=dt_util.DEFAULT_TIME_ZONE, charge_capped=capped)
         except Exception as err:  # Fail closed: without a plan the strategy decides alone.
             _LOGGER.debug("Ambitious precharge unavailable: %s", type(err).__name__)
             self._ambitious_charging = False

@@ -9,7 +9,7 @@ from statistics import median
 
 from .battery_model import BatteryModel
 from .load_profile import LoadProfile
-from .demand_accuracy import DemandAccuracy
+from .demand_accuracy import DURATION_TOLERANCE_SECONDS, DemandAccuracy
 from .demand_history import HistoricalPrior, CONTEXT_KEYS
 from .source_quality import DEFAULT_FORECAST_MAX_AGE, measurement_max_age, reported_at, reported_recently
 
@@ -236,7 +236,7 @@ class DemandForecast:
                 if not isinstance(row, list) or len(row) != 4:
                     return
                 base, heat, dhw, seconds = map(number, row)
-                if None in (base, heat, dhw, seconds) or not 0 < seconds <= 7200:
+                if None in (base, heat, dhw, seconds) or not 0 < seconds <= 7200 + DURATION_TOLERANCE_SECONDS:
                     return
                 if (
                     not 0 <= base <= 50000 * seconds
@@ -246,7 +246,9 @@ class DemandForecast:
                     return
         except ValueError, TypeError:
             return
-        self.cells = {key: [float(v) for v in row] for key, row in cells.items()}
+        # Summed float durations may exceed a fully covered double hour (DST) by
+        # a rounding error. That is valid history, not a corrupt store.
+        self.cells = {key: [*map(float, row[:3]), min(float(row[3]), 7200.0)] for key, row in cells.items()}
         self.fingerprint = value["fingerprint"]
         self.accuracy.restore(value.get("accuracy"))
         self.history.restore(value.get("history"))

@@ -2300,6 +2300,9 @@
     "identity_unconfirmed": {
       "message": "Write access stays locked until the device identity is confirmed."
     },
+    "state_not_saved": {
+      "message": "Write access stays off: Home Assistant could not save the state. Check disk space and the log."
+    },
     "integration_stopping": {
       "message": "The integration is being stopped. Try again after it has started."
     },
@@ -2383,7 +2386,7 @@
     },
     "identity_changed": {
       "title": "{entry}: device identity has changed",
-      "description": "The inverter of {entry} reports a different serial number than the one configured. Opti Akku no longer reads or writes it, and write access stays locked. If the device was replaced, enter the connection again under Configure → Advanced and diagnostics → Connection, or set up a new entry. If not, check that host, port and unit ID still point to the right device."
+      "description": "The inverter of {entry} reports a different serial number than the one configured. Opti Akku no longer reads or writes it, and write access stays locked. If the device was replaced, enter the connection again under Configure → Advanced and diagnostics → Connection, or set up a new entry. If no serial number is stored there, switch write access off and on again to control the new device. If not replaced, check that host, port and unit ID still point to the right device."
     },
     "tibber_config": {
       "title": "{entry}: Tibber selection no longer matches",

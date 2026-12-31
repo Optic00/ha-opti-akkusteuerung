@@ -28,8 +28,14 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 - **Schreibfreigabe wirkt erst nach dem Speichern.** Beim Einschalten speichert
   Opti Akku zuerst die später fällige Pause, dann darf der erste Befehl
-  gesendet werden. Beim Entladen wartet die Integration außerdem eine noch
+  gesendet werden. Schlägt das Speichern fehl, etwa bei vollem Datenträger,
+  bleibt die Freigabe aus und Opti Akku nennt den Grund. Beim Entladen wartet die Integration außerdem eine noch
   laufende Abschaltpause ab, bevor sie das Gerät freigibt.
+
+- **SMA ohne gespeicherte Seriennummer: keine Steuerung eines Ersatzgeräts.**
+  Antwortet bei aktiver Freigabe ein anderer Wechselrichter, stoppt Opti Akku
+  und meldet die geänderte Geräteidentität. Erst nach Aus- und erneutem
+  Einschalten der Schreibfreigabe wird das neue Gerät gesteuert.
 
 ## [2026.12-beta3] - 2026-12-31
 

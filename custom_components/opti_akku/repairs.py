@@ -1,10 +1,11 @@
 """Repair issues for states that need a user action and do not clear by themselves.
 
-Operating incidents (connection, sources, writes, Huawei pause) stay
+Operating incidents (connection, sources, writes, owed pause) stay
 persistent notifications in alerts.py: they recover on their own. A repair
 issue is only raised where the user has to change something:
 
-- the device answers with a different serial number than the configured one,
+- the device answers with a different serial number than the configured one
+  or, without a configured one, than the inverter under control,
 - the Tibber selection no longer matches what Home Assistant provides,
 - a saved settings change was rejected and discarded.
 

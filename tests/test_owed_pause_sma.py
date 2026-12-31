@@ -1,14 +1,17 @@
 """An SMA pause that could not be confirmed is kept, reported and caught up."""
 
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
+
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util.file import WriteError
 
 from custom_components.opti_akku.coordinator import OptiCoordinator
 from custom_components.opti_akku.device import StaleCommandError
 from custom_components.opti_akku.engine import StrategyEngine
-from tests.test_coordinator import coordinator, device, entry  # noqa: F401
+from tests.test_coordinator import coordinator, device, entry, raises_translated  # noqa: F401
 
 FAST_CHARGE = "Akku schnell Laden"
 PAUSE = "Akku Pause"
@@ -93,6 +96,7 @@ async def test_enabling_during_the_catch_up_keeps_the_new_debt(coordinator):  # 
         coordinator._owe_pause()
 
         async def apply(*_args, outcome=outcome):
+            coordinator._owe_pause()
             coordinator.write_enabled = True
             if outcome:
                 raise outcome
@@ -118,7 +122,6 @@ async def test_enabling_again_drops_no_control_and_needs_no_pause(coordinator): 
 async def restored(hass, entry, stored):  # noqa: F811
     result = OptiCoordinator(hass, entry, device(), await hass.async_add_executor_job(StrategyEngine))
     result._store.async_load = AsyncMock(return_value=stored)
-    result._store.async_save = AsyncMock()
     await result.async_restore()
     return result
 
@@ -197,8 +200,13 @@ async def test_debt_of_an_unknown_device_is_neither_written_nor_dropped(hass, en
 async def test_restored_control_names_its_device_before_the_first_command(hass, entry):  # noqa: F811
     c = await restored(hass, entry, {"write_enabled": True, "writer_binding": ["127.0.0.1", 15020, 3, None]})
     assert c.write_enabled
-    saved = []
-    c._store.async_save = AsyncMock(side_effect=lambda data: saved.append((data["pause_binding"][3], len(modes(c)))))
+    saved, write = [], c._store.async_save
+
+    async def save(data):
+        saved.append((data["pause_binding"][3], len(modes(c))))
+        await write(data)
+
+    c._store.async_save = save
     await cycles(c, 1)
     assert saved[0] == ("123456789", 0)
     await c.async_stop()
@@ -252,11 +260,13 @@ async def test_no_command_before_the_debt_is_saved(coordinator):  # noqa: F811
     await coordinator.async_set_setting("input_boolean.akku_opti_automatik", True)
     await coordinator.async_set_mode(FAST_CHARGE)
     entered, release, saved = asyncio.Event(), asyncio.Event(), []
+    write = coordinator._store.async_save
 
     async def save(data):
         saved.append(data)
         entered.set()
         await release.wait()
+        await write(data)
 
     coordinator._store.async_save = save
     enabling = asyncio.create_task(coordinator.async_set_write_enabled(True))
@@ -289,3 +299,110 @@ async def test_disable_during_the_enable_save_wins(coordinator):  # noqa: F811
     assert not coordinator.write_enabled
     assert coordinator._stored_data()["pause_pending"] is False
     assert modes(coordinator) == []
+
+
+async def test_pause_reads_the_serial_number_again_before_writing(coordinator):  # noqa: F811
+    """The inverter was replaced after the last cycle."""
+    await controlling(coordinator)
+    coordinator.device.async_probe.return_value = {
+        **coordinator.device.async_probe.return_value, "serial_number": "987654321"}
+    await coordinator.async_set_write_enabled(False)
+    assert modes(coordinator) == []
+    assert coordinator._stored_data()["pause_pending"] is True
+
+
+async def test_active_control_never_moves_to_a_replacement(coordinator):  # noqa: F811
+    assert coordinator.entry.data.get("serial_number") is None
+    await controlling(coordinator)
+    coordinator.device.async_probe.return_value = {
+        **coordinator.device.async_probe.return_value, "serial_number": "987654321"}
+    data = await cycles(coordinator, 3)
+    assert modes(coordinator) == []
+    assert data["identity_mismatch"] is True
+    assert coordinator._stored_data()["pause_binding"][3] == "123456789"
+    # Switching permission off and on again accepts the replacement.
+    await coordinator.async_set_write_enabled(False)
+    await cycles(coordinator, 2)
+    assert modes(coordinator) == []
+    await coordinator.async_set_write_enabled(True)
+    assert coordinator._stored_data()["pause_binding"][3] == "987654321"
+    assert modes(coordinator)[-1] == FAST_CHARGE
+
+
+async def failing_write(_data):
+    raise WriteError("disk full")
+
+
+async def test_enable_is_refused_when_the_debt_cannot_be_saved(coordinator):  # noqa: F811
+    await cycles(coordinator, 2)
+    with patch.object(coordinator._store, "_async_write_data", new=failing_write):
+        with raises_translated(HomeAssistantError, "state_not_saved"):
+            await coordinator.async_set_write_enabled(True)
+    await cycles(coordinator, 2)
+    assert not coordinator.write_enabled
+    assert modes(coordinator) == []
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "disk"])
+async def test_failed_save_of_a_restored_debt_is_repeated_before_any_command(hass, entry, failure):  # noqa: F811
+    c = await restored(hass, entry, {"write_enabled": True, "writer_binding": ["127.0.0.1", 15020, 3, None]})
+    if failure == "cancelled":
+        with patch.object(c._store, "async_save", side_effect=asyncio.CancelledError):
+            with pytest.raises(asyncio.CancelledError):
+                await c._async_update_data()
+    else:
+        with patch.object(c._store, "_async_write_data", new=failing_write):
+            await cycles(c, 1)
+    assert modes(c) == []
+    assert c._pause_serial() is None
+    await cycles(c, 1)
+    assert c._pause_serial() == "123456789"
+    await c.async_stop()
+
+
+async def test_device_change_during_the_enable_save_is_refused(coordinator):  # noqa: F811
+    await cycles(coordinator, 2)
+    write = coordinator._store.async_save
+
+    async def save(data):
+        await write(data)
+        coordinator._identity = {**coordinator._identity, "serial_number": "987654321"}
+
+    with patch.object(coordinator._store, "async_save", new=save):
+        with raises_translated(HomeAssistantError, "device_identity_changed"):
+            await coordinator.async_set_write_enabled(True)
+    assert not coordinator.write_enabled
+
+
+async def test_late_disable_does_not_reopen_a_confirmed_unload_pause(coordinator):  # noqa: F811
+    await controlling(coordinator)
+    await coordinator.async_stop()
+    assert not coordinator.pause_unconfirmed
+    await coordinator.async_set_write_enabled(False)
+    assert not coordinator.pause_unconfirmed
+    assert modes(coordinator) == [PAUSE]
+
+
+async def test_huawei_enable_and_stop_during_a_running_pause(coordinator):  # noqa: F811
+    await cycles(coordinator, 2)
+    type(coordinator.device).PHASED = True  # Mocks have a class of their own.
+    coordinator.write_enabled = True
+    coordinator._owe_pause()
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def shutdown():
+        entered.set()
+        await release.wait()
+
+    coordinator.device.async_shutdown_control = AsyncMock(side_effect=shutdown)
+    disabling = asyncio.create_task(coordinator.async_set_write_enabled(False))
+    await asyncio.wait_for(entered.wait(), 2)
+    enabling = asyncio.create_task(coordinator.async_set_write_enabled(True))
+    while not coordinator.write_enabled:
+        await asyncio.sleep(0.01)
+    stopping = asyncio.create_task(coordinator.async_stop())
+    release.set()
+    await asyncio.wait_for(asyncio.gather(disabling, enabling, stopping, return_exceptions=True), 5)
+    assert coordinator._device_released
+    # The new session got its own pause; the older one did not settle its debt.
+    assert coordinator.device.async_shutdown_control.await_count == 2

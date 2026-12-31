@@ -3838,6 +3838,7 @@ async def test_running_standard_journal_failure_does_not_interrupt_control(coord
 async def test_standard_journal_records_during_unchanged_command_cycle(coordinator):
     await coordinator._async_update_data()
     coordinator.write_enabled = True
+    coordinator._owe_pause()
     coordinator.data = {"shadow_status": "idle"}
     coordinator._store.async_save = AsyncMock()
     coordinator.async_refresh = AsyncMock()
@@ -3932,7 +3933,9 @@ async def test_journal_stop_and_restart_wait_for_inflight_sample(coordinator, ha
 
 async def test_update_does_not_await_blocked_journal_disk(coordinator, hass):
     """HA's async_refresh serializes updates; a stuck journal thread must not stall it."""
+    coordinator._identity = {"serial_number": "123456789"}
     coordinator.write_enabled = True
+    coordinator._owe_pause()
     await start_standard_journal(coordinator)
     append, entered, release = blocking_journal_append(coordinator._shadow, "sample")
     try:

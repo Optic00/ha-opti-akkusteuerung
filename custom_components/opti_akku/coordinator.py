@@ -680,6 +680,12 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if expected and serial != expected:
             self._identity_mismatch = True
             raise translated(HomeAssistantError, "device_identity_changed")
+        controlled = self._pause_serial() if self.write_enabled and not self._phased else None
+        if serial and controlled and serial != controlled:
+            # Without a configured serial number, permission still belongs to
+            # the inverter it was granted for. Never move on to a replacement.
+            self._identity_mismatch = True
+            raise translated(HomeAssistantError, "device_identity_changed")
         self._identity_mismatch = False
         if self.shadow_mode:
             return
@@ -1250,13 +1256,12 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._log_availability(unavailable_reason)
         if self._phased and (self._online or self._huawei_healthy) and self._pause_due():
             await self._async_finish_pause(catch_up=True)
-        serial = self._identity.get("serial_number")
+        debt_unsaved = False
         if (self._online and self.write_enabled and not self.shadow_mode and not self._phased
-                and serial and self._pause_serial() != serial):
+                and self._identity.get("serial_number") and not self._pause_serial()):
             # An entry without a stored serial number learns the device only
             # here. Its debt must name that device before the first command.
-            self._owe_pause()
-            await self._store.async_save(self._stored_data())
+            debt_unsaved = not await self._async_name_owed_device()
         now = dt_util.utcnow()
         monotonic_now = time.monotonic()
         connection: dict[str, Any] = {"status": "ready" if self._online else "offline", "write_ready":self._online}
@@ -1268,6 +1273,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Raw device code explains not_ready incidents, e.g. night standby.
             connection = {**self._recovery.update(self._online, raw_status, monotonic_now, allowed),
                           "inverter_status": int(raw_status) if raw_status is not None else None}
+            if debt_unsaved:
+                connection["write_ready"] = False
             if not self._phased and connection["write_ready"] and self._pause_due():
                 await self._async_finish_pause(catch_up=True)
         self._write_monitor_since = (self._write_monitor_since or monotonic_now) if self.write_enabled and not self.shadow_mode else None
@@ -3200,7 +3207,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._pause_claim = None
             self._command_pending = False
             if not self.shadow_mode and was_enabled:
-                if not self._phased and not self._pause_pending:
+                if not self._phased and not self._pause_pending and not self._unload_pause_confirmed:
                     self._owe_pause()
                 if (self._online or self._huawei_healthy) and self._identity.get("serial_number"):
                     # Explicitly stop our last command before giving up control.
@@ -3226,11 +3233,15 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Survives a crash or an offline disable. Until the save returns, writes
         stay off, so a crash in between costs at most one needless pause.
         """
-        self._pause_claim = self._new_pause_binding()
+        claim = self._pause_claim = self._new_pause_binding()
         try:
-            await self._store.async_save(self._stored_data())
+            saved = await self._async_save_debt(claim)
             if request != self._write_request:
                 return False
+            if not saved:
+                raise translated(HomeAssistantError, "state_not_saved")
+            if claim != self._new_pause_binding():
+                raise translated(HomeAssistantError, "device_identity_changed")
             self._check_write_enable()  # The device or options may have changed.
         except Exception:
             self._store.async_delay_save(self._stored_data, 0)
@@ -3239,6 +3250,28 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if request == self._write_request:
                 self._pause_claim = None
         return True
+
+    async def _async_save_debt(self, binding: list) -> bool:
+        """Save the state and read it back: Store only logs a failed write."""
+        await self._store.async_save(self._stored_data())
+        stored = await Store(self.hass, 1, self._store.key, private=True).async_load()
+        return (isinstance(stored, dict) and stored.get("pause_pending") is True
+                and stored.get("pause_binding") == json.loads(json.dumps(binding)))
+
+    async def _async_name_owed_device(self) -> bool:
+        """Bind the debt of restored control to the inverter just read; adopt it only once saved."""
+        claim = self._pause_claim = self._new_pause_binding()
+        try:
+            saved = await self._async_save_debt(claim)
+        finally:
+            if self._pause_claim is claim:
+                self._pause_claim = None
+        if not saved:
+            self._last_error = "Zustand nicht gespeichert; Steuerung wartet. Speicherplatz und Protokoll prüfen."
+        elif (self._pause_pending or self.write_enabled) and not self._pause_serial():
+            self._pause_pending = True
+            self._pause_binding = claim
+        return saved
 
     @property
     def _phased(self) -> bool:
@@ -3304,10 +3337,16 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_error = "Ausstehende Pause gehört zu einer anderen Gerätebindung"
             return
         self._pause_retry_at = time.monotonic()
+        debt = self._pause_binding
         try:
             if phased:
                 await self.device.async_shutdown_control()
             else:
+                # The inverter may have been replaced since the last cycle.
+                identity = await self.device.async_probe()
+                if identity.get("serial_number") != self._pause_serial():
+                    self._last_error = "Pause beim Abschalten nicht bestätigt: anderer Wechselrichter an dieser Adresse"
+                    return
                 await self.device.async_apply(
                     "Akku Pause", self._parameters((self.data or {}).get("states", {})),
                     lambda: self._pause_allowed(catch_up))
@@ -3318,8 +3357,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 f"Huawei-Pause ausstehend: {type(err).__name__}; wird bei gleicher Bindung erneut versucht" if phased
                 else f"Pause beim Abschalten nicht bestätigt: {type(err).__name__}; wird erneut versucht")
         else:
-            if self.write_enabled and not self._stopping:
-                return  # Enabled during the cleanup: the new session keeps its debt.
+            if self._pause_binding is not debt:
+                return  # Enabled during the cleanup: the new session keeps its own debt.
             self._pause_pending = False
             if phased:
                 self._last_error = None

@@ -373,6 +373,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._stopping = False
         self._probed = False
         self._online = False
+        # Huawei only: identity and actuators validated in the current cycle.
+        self._huawei_healthy = False
         # None until the first read; afterwards the last state logged per
         # the log-when-unavailable rule (one INFO on loss, one on return).
         self._logged_online: bool | None = None
@@ -1142,6 +1144,15 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         _LOGGER.info("%s: inverter is unavailable (%s)", self.entry.title, reason)
 
+    def _write_ready(self, connection: Mapping[str, Any], mode: str) -> bool:
+        """Whether this command may reach the device now.
+
+        A missing Huawei measurement makes every decision unsafe and leads to a
+        pause; the pause itself needs only the validated actuators.
+        """
+        return (self._online and bool(connection.get("write_ready"))
+                or mode == "Akku Pause" and self._huawei_healthy)
+
     @staticmethod
     def _unavailable_reason(read_errors: Any, roles: Any = None) -> str:
         """Name the roles that failed; values may hold raw error text and stay out."""
@@ -1163,6 +1174,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         read_started = time.monotonic()
         battery_power_observed_at = None
         read_errors = {}
+        self._huawei_healthy = False
         unavailable_reason = "no valid inverter status"
         try:
             async with asyncio.timeout(25):
@@ -1187,6 +1199,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.entry.data.get("backend") == "huawei_solar":
                 from .huawei import REQUIRED_ROLES
                 healthy = self._identity.get("backend_health") is True
+                self._huawei_healthy = healthy
                 self._online = healthy and not (read_errors.keys() & REQUIRED_ROLES)
                 unavailable_reason = ("Huawei backend not healthy" if not healthy
                                       else self._unavailable_reason(read_errors, REQUIRED_ROLES))
@@ -1206,7 +1219,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_signature = None
             self._applied_mode = None
         self._log_availability(unavailable_reason)
-        if (self._pause_pending and not self.write_enabled and not self.shadow_mode and self._online
+        if (self._pause_pending and not self.write_enabled and not self.shadow_mode
+                and (self._online or self._huawei_healthy)
                 and not self._stopping and self._pause_binding == self._writer_binding
                 and self.entry.options.get("single_writer_confirmed", False)
                 and (self._pause_retry_at is None or time.monotonic() - self._pause_retry_at >= 120)):
@@ -1659,7 +1673,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         due = self._last_apply is None or monotonic_now - self._last_apply >= RECONCILE_SECONDS
         # Holding-phase pause writes share the incident throttle with the error path.
         failsafe_hold = self._failsafe_active and mode == "Akku Pause"
-        if (not self.shadow_mode and self.write_enabled and self._online and connection["write_ready"] and self._identity.get("serial_number") and not self._stopping
+        write_ready = self._write_ready(connection, mode)
+        if (not self.shadow_mode and self.write_enabled and write_ready and self._identity.get("serial_number") and not self._stopping
                 and mode in self.supported_modes
                 and not (failsafe_hold and self._failsafe_throttled(monotonic_now))
                 and (due or signature != self._last_signature or renew)):
@@ -1813,7 +1828,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             command_result=command_result,
             write_enabled=self.write_enabled,
             shadow=self.shadow_mode,
-            write_ready=connection["write_ready"],
+            write_ready=write_ready,
             persistent_violation=persistent_violation,
             battery_power_w=battery,
             battery_power_observed_at=battery_power_observed_at,
@@ -1832,7 +1847,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "engine_base_mode": engine_base_mode,
                 "command_result_this_update": command_result, "write_enabled": self.write_enabled and not self.shadow_mode,
                 "pause_pending": self._pause_pending and not self.write_enabled,
-                "command_confirmation": "waiting_ready" if self.write_enabled and not connection["write_ready"] else "pending" if self._command_pending else "idle_or_confirmed",
+                "command_confirmation": "waiting_ready" if self.write_enabled and not write_ready else "pending" if self._command_pending else "idle_or_confirmed",
                 "command_evidence": command_evidence,
                 "last_write_values": getattr(self.device, "last_write_values", None),
                 "control_release": ("not_confirmed" if getattr(self.device, "supports_control_release", False) is True else "not_supported"),
@@ -1952,7 +1967,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "pause": pause}
 
     def _failsafe_pause_possible(self, connection: Mapping[str, Any]) -> bool:
-        return bool(self._online and connection.get("write_ready") and self._identity.get("serial_number")
+        return bool(self._write_ready(connection, "Akku Pause") and self._identity.get("serial_number")
                     and "Akku Pause" in self.supported_modes and not self._stopping)
 
     def _failsafe_pause_state(self, command_result: str) -> str:
@@ -2102,7 +2117,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "command_result_this_update": command_result,
                 "write_enabled": self.write_enabled and not self.shadow_mode,
                 "pause_pending": self._pause_pending and not self.write_enabled,
-                "command_confirmation": "waiting_ready" if self.write_enabled and not connection["write_ready"] else "pending" if self._command_pending else "idle_or_confirmed",
+                "command_confirmation": "waiting_ready" if self.write_enabled and not self._write_ready(connection, "Akku Pause") else "pending" if self._command_pending else "idle_or_confirmed",
                 "last_write_values": getattr(self.device, "last_write_values", None),
                 "control_release": ("not_confirmed" if getattr(self.device, "supports_control_release", False) is True else "not_supported"),
                 "connection_status": connection,
@@ -3130,7 +3145,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             was_enabled = self.write_enabled
             self.write_enabled = False
             self._command_pending = False
-            if not self.shadow_mode and was_enabled and self._online and self._identity.get("serial_number"):
+            if not self.shadow_mode and was_enabled and (self._online or self._huawei_healthy) and self._identity.get("serial_number"):
                 # Explicitly stop our last command before giving up control.
                 try:
                     if getattr(type(self.device), "PHASED", False):
@@ -3234,7 +3249,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     pass
         await self.async_shutdown()
         async with self._update_lock:
-            if not self.shadow_mode and self.write_enabled and self._online and self._identity.get("serial_number"):
+            if not self.shadow_mode and self.write_enabled and (self._online or self._huawei_healthy) and self._identity.get("serial_number"):
                 try:
                     if getattr(type(self.device), "PHASED", False):
                         await self._async_finish_huawei_pause()

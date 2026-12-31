@@ -92,6 +92,12 @@ Ausgangskonfiguration. Eine noch ausstehende Pause wird vor dem ersten Schreibzu
 nur nach bestätigtem Cleanup gelöscht. Nach einem Offline-Abschalten versucht
 Opti Akku sie bei Wiederverbindung nachzuholen, auch wenn Schreiben ausgeschaltet
 bleibt. Dafür müssen Gerätebindung und Allein-Writer-Bestätigung unverändert sein.
+Fehlt nur ein Pflichtmesswert (SoC, Kapazität, Akku-, PV- oder Netzleistung) oder
+ist er veraltet, während Gerätebindung und Stellgrößen gültig sind, schreibt Opti
+Akku die Pause trotzdem; andere Befehle bleiben gesperrt. Ist eine gesendete
+positive Leistungsgrenze noch nicht bestätigt, oder nach einem Neustart, gilt ein
+in HA angezeigter Wert von 0 W nicht als Beleg: 0 W wird erneut gesendet und
+muss danach neu gemeldet werden.
 Die Bindung der offenen Pause wird gesondert gespeichert; bei Umkonfiguration
 bleibt die offene Pause sichtbar und wird niemals auf ein anderes Gerät umgeleitet.
 Den alten Gerätepfad wiederherstellen und die Pause nachholen, bevor die Bindung

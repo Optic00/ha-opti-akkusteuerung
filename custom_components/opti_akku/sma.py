@@ -427,7 +427,11 @@ class SmaDevice:
         target = p["charge_power_w"]
         if mode == DYNAMIC and dynamic_since is not None and now - dynamic_since < SETTLING_SECONDS:
             target = min(target, SETTLING_CHARGE_W)
-        charge = power_window(target, p["min_charge_w"], locked=mode in (PAUSE, ONLY_DISCHARGE))
+        # The floor follows the final ceiling (strategy power, settling cap): a
+        # small target stays a small window without a minimum, not a closed one.
+        charge = power_window(
+            target, min(p["min_charge_w"], target), locked=mode in (PAUSE, ONLY_DISCHARGE)
+        )
         discharge = power_window(
             p["max_discharge_w"], p["min_discharge_w"], locked=mode in (PAUSE, ONLY_CHARGE)
         )

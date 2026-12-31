@@ -257,6 +257,16 @@ def test_maintenance_charge_waits_for_peaks_and_ev_until_almost_empty(extra, mod
     assert run(2, charging=True)[0].decision_id == STANDBY_CHARGE_DECISION
 
 
+def test_missing_current_price_still_charges_when_almost_empty():
+    """#291 review: the strategy then reports price_unavailable instead of a price branch."""
+    def run(soc):
+        source = evaluation(soc=soc, decision_id="price_unavailable")
+        return apply(with_states(source, sensor__opti_price_level="unavailable"))[0]
+
+    assert run(2).decision_id == STANDBY_RESERVE_DECISION
+    assert run(1).decision_id == STANDBY_CHARGE_DECISION
+
+
 def test_grid_charge_of_the_strategy_is_not_reported_as_below_reserve():
     source = evaluation("Akku Netzladen", soc=2, minsoc=10, decision_id="peak_precharge")
     held, report, _latched = apply(source)
@@ -269,6 +279,8 @@ def test_maintenance_charge_yields_to_protective_decisions(decision):
     held, report, _latched = apply(source, charging=True)
     assert held is source
     assert (report["status"], report["controls_battery"]) == ("below_reserve", False)
+    # Waiting is reported only for a decision the charge may replace.
+    assert apply(with_states(source, sensor__opti_price_level="EXPENSIVE"))[1]["status"] == "below_reserve"
     # A discharging decision at a lower MinSOC is still blocked.
     assert apply(evaluation("Akku nur Entladen", soc=2, decision_id=decision))[0].mode == "Akku nur Laden"
 

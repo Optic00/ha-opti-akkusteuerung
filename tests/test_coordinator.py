@@ -7185,6 +7185,14 @@ async def test_standby_charge_band_follows_the_command_in_effect(coordinator, ha
         await coordinator._async_update_data()
     coordinator.device.async_apply.assert_not_awaited()
     assert coordinator._standby_charging is True
+    # Briefly not ready: nothing is written, so the last verdict stays either way.
+    not_ready = {"status": "not_ready", "write_ready": False, "elapsed_seconds": 0.0, "good_reads": 0}
+    for charging in (True, False):
+        coordinator._standby_charging = charging
+        coordinator._applied_mode = "Akku Netzladen"
+        with patch.object(coordinator._recovery, "update", return_value=dict(not_ready)):
+            await run_standby_cycle(coordinator, drained(2, power=2500 if charging else 3000))
+        assert coordinator._standby_charging is charging
 
 
 async def test_standby_charge_ignores_a_pv_peak_release(coordinator, hass):

@@ -59,7 +59,8 @@ RELEASE_BAND = 2.0
 # Decisions a maintenance charge may replace while they hold or discharge. Not
 # among them: balancing, EV priority and unknown decisions.
 CHARGE_OVER_DECISIONS = OVERRIDABLE_DECISIONS | {
-    AMBITIOUS_DECISION, "arbitrage_hold", PEAK_RANK_HOLD_DECISION, "peak_l1", "peak_l2", "ev_lock"}
+    AMBITIOUS_DECISION, "arbitrage_hold", PEAK_RANK_HOLD_DECISION, "peak_l1", "peak_l2", "ev_lock",
+    "price_unavailable"}
 # At or below this SoC the charge no longer waits for a price peak or EV fast
 # charging to end. In #291 the inverter was awake at 1 % and gone at 0 %.
 CRITICAL_SOC = 1.0
@@ -195,10 +196,10 @@ def apply_standby_reserve(
     maxsoc = _number(states.get("input_number.maxsoc"))
     target = min(reserve + RELEASE_BAND, 95.0 if maxsoc is None else maxsoc)
     # Waiting only delays the start; a running charge ends within minutes.
-    waiting = (not charging and soc > CRITICAL_SOC
+    decision = getattr(result, "decision_id", None)
+    waiting = (not charging and decision in CHARGE_OVER_DECISIONS and soc > CRITICAL_SOC
                and (states.get("sensor.opti_price_level") not in CHARGE_LEVELS
                     or states.get("binary_sensor.opti_ev_schnellladung") == "on"))
-    decision = getattr(result, "decision_id", None)
     # The peak rank check holds L1 with a pause at night; any other pause stays.
     replaceable = (mode == HOLD_MODE or mode in DISCHARGING_MODES
                    or (mode == "Akku Pause" and decision == PEAK_RANK_HOLD_DECISION))

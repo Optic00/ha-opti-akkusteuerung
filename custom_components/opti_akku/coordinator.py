@@ -1825,11 +1825,13 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if failsafe_hold:
                 self._record_failsafe_attempt(monotonic_now, command_result == "confirmed", write_failed)
         # Only a charge in effect on the device continues above the reserve
-        # (#291): confirmed now or, unchanged, by an earlier command.
+        # (#291): confirmed now or, unchanged, by an earlier command. While the
+        # inverter is briefly not ready nothing is written; the last verdict stays.
         self._standby_charging = (
             result.decision_id == STANDBY_CHARGE_DECISION and mode == "Akku Netzladen"
             and params["charge_power_w"] > 0 and self.write_enabled and not self.shadow_mode
-            and self._applied_mode == mode and self._last_signature == signature)
+            and self._applied_mode == mode
+            and (self._last_signature == signature if connection["write_ready"] else self._standby_charging))
         if persistent_violation and not renew and not write_failed and self._violation_renewals >= VIOLATION_MAX_RENEWALS:
             self._last_error = f"Sperrverletzung hält trotz {VIOLATION_MAX_RENEWALS} Erneuerungen an"
         result.states["binary_sensor.opti_connection"] = "on" if self._online else "off"

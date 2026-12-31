@@ -16,7 +16,7 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   9 auf 0 %, und das Netzladen begann 31 Minuten zu spät. Liegt der Ladestand
   nachts vor geplantem Netzladen unter der Reserve, lädt Opti jetzt kurz aus dem
   Netz bis 2 % darüber, höchstens bis maxsoc (Entscheidung `standby_charge`, nur SMA). In teuren Slots und
-  während einer E-Auto-Schnellladung wartet sie, außer bei höchstens 1 %. Das soll
+  während einer E-Auto-Schnellladung wartet ihr Start, außer bei höchstens 1 %. Das soll
   den Standby vermeiden, ist aber noch nicht an einer Anlage nachgewiesen. In Nächten ohne
   geplantes Netzladen ändert sich nichts, Reserve 0 schaltet auch das aus. Die
   Diagnose meldet `below_reserve` statt `minsoc_covers`, wenn der Ladestand

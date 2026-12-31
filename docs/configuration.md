@@ -74,8 +74,8 @@ Eigenverbrauch sank er bei einem Melder trotz MinSOC 10 % in gut drei Tagen von
 Liegt er unter der Reserve und sind die übrigen Bedingungen erfüllt, lädt Opti
 Akku kurz aus dem Netz bis 2 % über die Reserve, höchstens bis maxsoc („Erhaltungsladung“,
 Entscheidung `standby_charge`), auch wenn MinSOC höher ist. In teuren Slots
-(EXPENSIVE, VERY_EXPENSIVE), bei unbekanntem Preisniveau und während einer E-Auto-Schnellladung wartet sie,
-außer der Ladestand liegt bei höchstens 1 %. Mit der Standardreserve sind es bei
+(EXPENSIVE, VERY_EXPENSIVE), bei unbekanntem Preisniveau und während einer E-Auto-Schnellladung wartet ihr
+Start, außer der Ladestand liegt bei höchstens 1 %; eine laufende Ladung geht weiter. Mit der Standardreserve sind es bei
 10 kWh Kapazität höchstens rund 0,6 kWh, mit höherer Reserve entsprechend mehr.
 Balancing, die E-Auto-Vorbereitung und manuelle Modi haben Vorrang. Ist der Akku schon
 vor Sonnenuntergang leer oder kein Netzladen geplant, hilft sie nicht. Mit 0

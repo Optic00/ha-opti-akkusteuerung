@@ -120,15 +120,25 @@ def test_price_below_feed_in_waits_for_the_cheaper_slot_after_sunrise():
     assert window(price_series=flat, horizon_end=local(15, 8, 30).isoformat())["at"] == local(15, 5, 0).isoformat()
 
 
-def test_feed_in_window_of_tomorrow_ignores_todays_prices():
+@pytest.mark.parametrize("peak_reserve_active", [True, False])
+def test_feed_in_window_of_tomorrow_ignores_todays_prices(peak_reserve_active):
     """#291 review: after midnight today's prices leave the percentiles; the plan must not flip."""
     today = day_prices(0.0, ((23, 0), (24, 0), 8.0))
     tomorrow = day_prices(8.0, ((5, 0), (6, 0), 4.0), ((9, 0), (10, 0), -2.0), ((10, 0), (18, 0), 3.0))
-    args = {"feed_in_ct": 5, "surcharge_ct": 5, "peak_reserve_active": False,
+    args = {"feed_in_ct": 5, "surcharge_ct": 5, "peak_reserve_active": peak_reserve_active,
             "horizon_end": local(16, 0, 0).isoformat()}
     before = window(price_series={"today": today, "tomorrow": tomorrow}, **args)
     after = window(price_series={"today": tomorrow, "tomorrow": []}, now=local(15, 0, 5), **args)
     assert before["status"] == after["status"] == "none"
+
+
+@pytest.mark.parametrize("hour", [4, 5, 7])
+def test_slots_blocked_by_the_price_level_are_not_planned(hour):
+    """#291 review: at EXPENSIVE the strategy never precharges, even before a higher peak."""
+    prices = day_prices(8.0, ((4, 0), (9, 0), 22.0), ((9, 0), (10, 0), 45.0), ((10, 0), (11, 0), 22.0))
+    result = window(price_series={"today": prices, "tomorrow": []}, now=local(15, hour),
+                    horizon_end=local(15, 11, 0).isoformat(), feed_in_ct=0)
+    assert result["status"] == "none"
 
 
 PLANNED = {"status": "planned", "at": local(15, 2, 0).isoformat(), "kind": "grid_precharge"}
@@ -137,7 +147,8 @@ PLANNED = {"status": "planned", "at": local(15, 2, 0).isoformat(), "kind": "grid
 def evaluation(mode="Akku Dynamisch", soc=3, minsoc=0, sun="below_horizon", decision_id="above_target", maxsoc=95):
     return Evaluation(
         {"sensor.opti_strategie_vorschau": mode, "sensor.opti_soc": soc,
-         "input_number.minsoc": minsoc, "input_number.maxsoc": maxsoc, "sun.sun": sun},
+         "input_number.minsoc": minsoc, "input_number.maxsoc": maxsoc, "sun.sun": sun,
+         "sensor.opti_price_level": "NORMAL"},
         {"sensor.opti_strategie_vorschau": {"grund": "ueber Ziel-SoC"}},
         mode, "ueber Ziel-SoC", {}, decision_id=decision_id)
 
@@ -229,18 +240,18 @@ def with_states(source, **states):
 
 @pytest.mark.parametrize("extra", [
     {"sensor__opti_price_level": "EXPENSIVE"}, {"sensor__opti_price_level": "VERY_EXPENSIVE"},
-    {"binary_sensor__opti_ev_schnellladung": "on"}])
+    {"sensor__opti_price_level": "unknown"}, {"binary_sensor__opti_ev_schnellladung": "on"}])
 @pytest.mark.parametrize(("mode", "minsoc", "decision"), [
-    ("Akku nur Laden", 10, "minimum_soc"), ("Akku nur Entladen", 0, "peak_l1"), ("Akku nur Laden", 0, "ev_lock")])
+    ("Akku nur Laden", 10, "minimum_soc"), ("Akku nur Entladen", 0, "peak_l1"), ("Akku nur Laden", 0, "ev_lock"),
+    ("Akku Pause", 0, "peak_rank_hold")])
 def test_maintenance_charge_waits_for_peaks_and_ev_until_almost_empty(extra, mode, minsoc, decision):
     """At SoC <= MinSOC the strategy reports minimum_soc in a peak too, so the states decide."""
     def run(soc, **kwargs):
         return apply(with_states(evaluation(mode, soc=soc, minsoc=minsoc, decision_id=decision), **extra), **kwargs)
 
     held, report, _latched = run(2)
-    assert held.mode == "Akku nur Laden" and held.decision_id != STANDBY_CHARGE_DECISION
-    if minsoc:
-        assert report["status"] == "charge_waiting"
+    assert held.mode in ("Akku nur Laden", "Akku Pause") and held.decision_id != STANDBY_CHARGE_DECISION
+    assert report["status"] == ("holding" if mode == "Akku nur Entladen" else "charge_waiting")
     assert run(1)[0].decision_id == STANDBY_CHARGE_DECISION
     # A started charge ends within minutes and is not interrupted.
     assert run(2, charging=True)[0].decision_id == STANDBY_CHARGE_DECISION

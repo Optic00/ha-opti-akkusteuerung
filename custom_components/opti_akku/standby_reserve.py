@@ -63,7 +63,8 @@ CHARGE_OVER_DECISIONS = OVERRIDABLE_DECISIONS | {
 # At or below this SoC the charge no longer waits for a price peak or EV fast
 # charging to end. In #291 the inverter was awake at 1 % and gone at 0 %.
 CRITICAL_SOC = 1.0
-EXPENSIVE_LEVELS = frozenset({"EXPENSIVE", "VERY_EXPENSIVE"})
+# Any other level, also an unknown one, makes the charge wait.
+CHARGE_LEVELS = frozenset({"VERY_CHEAP", "CHEAP", "NORMAL"})
 # Fallback of the peak reserve template for a missing surcharge setting.
 FALLBACK_SURCHARGE_CT = 10.0
 # Largest PV or battery power (W) still consistent with an idle inverter, as
@@ -129,7 +130,8 @@ def next_grid_charge(
         surcharge=surcharge, model=battery_model, spread=spread)
     refill = _refill(
         periods, peaks, current, end, timezone, grid=True, spread=spread,
-        feed_in=feed_in,
+        # The feed-in branch is decided above; only precharging is left.
+        feed_in=float("-inf"), as_of_slot=True,
         maxsoc=value if (value := _number(maxsoc)) is not None else 95,
         surcharge=surcharge, charging=False, model=battery_model, load_hours=load_hours,
         fallback_load_kw=value if (value := _number(fallback_load_kw)) is not None and value > 0 else 0.8,
@@ -194,11 +196,14 @@ def apply_standby_reserve(
     target = min(reserve + RELEASE_BAND, 95.0 if maxsoc is None else maxsoc)
     # Waiting only delays the start; a running charge ends within minutes.
     waiting = (not charging and soc > CRITICAL_SOC
-               and (states.get("sensor.opti_price_level") in EXPENSIVE_LEVELS
+               and (states.get("sensor.opti_price_level") not in CHARGE_LEVELS
                     or states.get("binary_sensor.opti_ev_schnellladung") == "on"))
+    decision = getattr(result, "decision_id", None)
+    # The peak rank check holds L1 with a pause at night; any other pause stays.
+    replaceable = (mode == HOLD_MODE or mode in DISCHARGING_MODES
+                   or (mode == "Akku Pause" and decision == PEAK_RANK_HOLD_DECISION))
     if (soc < (target if charging else min(reserve, target)) and not waiting
-            and getattr(result, "decision_id", None) in CHARGE_OVER_DECISIONS
-            and (mode == HOLD_MODE or mode in DISCHARGING_MODES)):
+            and decision in CHARGE_OVER_DECISIONS and replaceable):
         reason = f"Standby-Reserve: Erhaltungsladung bis {target:g} % (Netzladen ab {when} geplant)"
         return (_replace_mode(result, GRID_CHARGE_MODE, reason, STANDBY_CHARGE_DECISION),
                 {**report, "status": "charging", "target_soc": target, "controls_battery": True}, True)
@@ -214,7 +219,8 @@ def apply_standby_reserve(
     if mode not in DISCHARGING_MODES:
         # Already not discharging (MinSOC, Pause, grid charging): keep the
         # latch so a later discharge decision inside the band stays blocked.
-        return result, {**report, "status": "not_discharging"}, True
+        status = "charge_waiting" if waiting and soc < reserve and mode != GRID_CHARGE_MODE else "not_discharging"
+        return result, {**report, "status": status}, True
     reason = f"Standby-Reserve ({reserve:g} %, Netzladen ab {when} geplant)"
     held = _replace_mode(result, HOLD_MODE, reason, STANDBY_RESERVE_DECISION)
     return held, {**report, "status": "holding", "controls_battery": True}, True

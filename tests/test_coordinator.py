@@ -7100,9 +7100,10 @@ async def test_standby_reserve_recharges_a_drained_battery_despite_minsoc(coordi
     set_peak_rank_control(coordinator, hass, enabled=False)
     coordinator.settings["input_number.minsoc"] = 10
 
-    def drained(soc):
+    def drained(soc, power=3000):
         base = standby_evaluation("Akku nur Laden", soc=soc)
-        return Evaluation({**base.states, "input_number.minsoc": 10}, {}, "Akku nur Laden",
+        return Evaluation({**base.states, "input_number.minsoc": 10, "sensor.opti_price_level": "NORMAL",
+                           "sensor.opti_charge_power_w": power}, {}, "Akku nur Laden",
                           "MinSOC-Schutz", {}, decision_id="minimum_soc")
 
     # Without a confirmed command the band above the reserve does not apply (#291 review).
@@ -7143,6 +7144,49 @@ async def test_standby_reserve_recharges_a_drained_battery_despite_minsoc(coordi
     assert data["decision_id"] == "balancing_hold" and coordinator._standby_charging is False
 
 
+async def test_standby_charge_band_follows_the_command_in_effect(coordinator, hass):
+    """#291 review: write stop, 0 W, a failed write and an unchanged command."""
+    from custom_components.opti_akku.engine import Evaluation
+
+    set_peak_rank_control(coordinator, hass, enabled=False)
+    coordinator.settings["input_number.minsoc"] = 10
+
+    def drained(soc, power=3000):
+        base = standby_evaluation("Akku nur Laden", soc=soc)
+        return Evaluation({**base.states, "input_number.minsoc": 10, "sensor.opti_price_level": "NORMAL",
+                           "sensor.opti_charge_power_w": power}, {}, "Akku nur Laden",
+                          "MinSOC-Schutz", {}, decision_id="minimum_soc")
+
+    await run_standby_cycle(coordinator, drained(2))
+    assert coordinator._standby_charging is True
+    # Writing stopped and resumed: the command is no longer in effect.
+    coordinator.write_enabled = False
+    await run_standby_cycle(coordinator, drained(2))
+    assert coordinator._standby_charging is False
+    coordinator.write_enabled = True
+    # A confirmed command of 0 W charges nothing.
+    await run_standby_cycle(coordinator, drained(2, power=0))
+    assert coordinator._standby_charging is False
+    # A failed write ends it.
+    await run_standby_cycle(coordinator, drained(2))
+    assert coordinator._standby_charging is True
+    coordinator.device.async_apply.side_effect = RuntimeError
+    await run_standby_cycle(coordinator, drained(2))
+    assert coordinator._standby_charging is False
+    coordinator.device.async_apply.side_effect = None
+    # Confirmed earlier and unchanged: nothing is written, the charge still counts.
+    await run_standby_cycle(coordinator, drained(2))
+    coordinator._standby_charging = False
+    coordinator.device.async_apply.reset_mock()
+    with (
+        patch.object(coordinator.engine, "evaluate", return_value=drained(2)),
+        patch("custom_components.opti_akku.coordinator.next_grid_charge", return_value=dict(STANDBY_PLAN)),
+    ):
+        await coordinator._async_update_data()
+    coordinator.device.async_apply.assert_not_awaited()
+    assert coordinator._standby_charging is True
+
+
 async def test_standby_charge_ignores_a_pv_peak_release(coordinator, hass):
     """#291 review: the released PV charge power must not be drawn from the grid."""
     from custom_components.opti_akku.engine import Evaluation
@@ -7150,7 +7194,7 @@ async def test_standby_charge_ignores_a_pv_peak_release(coordinator, hass):
     set_peak_rank_control(coordinator, hass, enabled=False)
     coordinator.settings["input_number.akkusteuerung_max_ladestaerke"] = 5000
     base = standby_evaluation("Akku nur Laden", soc=2)
-    released = Evaluation({**base.states, "input_number.minsoc": 10, "sensor.opti_battery_capacity_kwh": 10,
+    released = Evaluation({**base.states, "sensor.opti_price_level": "NORMAL", "input_number.minsoc": 10, "sensor.opti_battery_capacity_kwh": 10,
                            "sensor.opti_battery_temp": 20, "sensor.opti_forecast_score": 1,
                            "sensor.opti_charge_power_w": 5000}, {}, "Akku nur Laden",
                           "MinSOC-Schutz", {}, decision_id="minimum_soc")

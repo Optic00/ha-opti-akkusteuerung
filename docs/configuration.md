@@ -72,9 +72,9 @@ Eine Entladesperre hält den Ladestand über mehrere dunkle Tage nicht: Durch de
 Eigenverbrauch sank er bei einem Melder trotz MinSOC 10 % in gut drei Tagen von
 9 auf 0 % ([#291](https://github.com/Optic00/ha-opti-akkusteuerung/issues/291)).
 Liegt er unter der Reserve und sind die übrigen Bedingungen erfüllt, lädt Opti
-Akku kurz aus dem Netz bis 2 % über die Reserve („Erhaltungsladung“,
+Akku kurz aus dem Netz bis 2 % über die Reserve, höchstens bis maxsoc („Erhaltungsladung“,
 Entscheidung `standby_charge`), auch wenn MinSOC höher ist. In teuren Slots
-(EXPENSIVE, VERY_EXPENSIVE) und während einer E-Auto-Schnellladung wartet sie,
+(EXPENSIVE, VERY_EXPENSIVE), bei unbekanntem Preisniveau und während einer E-Auto-Schnellladung wartet sie,
 außer der Ladestand liegt bei höchstens 1 %. Mit der Standardreserve sind es bei
 10 kWh Kapazität höchstens rund 0,6 kWh, mit höherer Reserve entsprechend mehr.
 Balancing, die E-Auto-Vorbereitung und manuelle Modi haben Vorrang. Ist der Akku schon

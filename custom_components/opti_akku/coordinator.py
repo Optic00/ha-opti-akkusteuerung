@@ -1550,6 +1550,9 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         result, ambitious = self._apply_ambitious_precharge(
             result, now, states, captured_options, demand_sources)
         result, standby_reserve = self._apply_standby_reserve(result, now, ambitious)
+        if (result.decision_id == STANDBY_CHARGE_DECISION
+                and arbitrage_hold.get("hold_controls_battery") is True):
+            arbitrage_hold.update(hold_status="higher_priority", hold_controls_battery=False)
         for key, value in result.helper_updates.items():
             if (key in self.settings and revision == self._revision
                     and soft_revision == self._soft_revision):
@@ -1583,7 +1586,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # release must not raise the power drawn from the grid (#291 review).
             params["charge_power_w"] = min(params["charge_power_w"], ambitious_precharge.strategy_charge_w(
                 soc=finite(result.states.get("sensor.opti_soc")) or 0.0, temperature=temperature,
-                capacity_kwh=params["capacity_wh"] / 1000, max_w=params["max_charge_w"],
+                capacity_kwh=params["capacity_wh"] / 1000,
+                max_w=self.settings["input_number.akkusteuerung_max_ladestaerke"],
                 score=result.states.get("sensor.opti_forecast_score"),
                 manual_limit=self.settings["input_boolean.opti_manuelle_ladegrenze"] is True))
 
@@ -1783,9 +1787,6 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
                 await self.device.async_apply(mode, params, current)
                 command_result = "confirmed"
-                # Only a charge that reached the device continues above the reserve (#291).
-                self._standby_charging = (result.decision_id == STANDBY_CHARGE_DECISION
-                                          and mode == "Akku Netzladen")
                 self._command_pending = False
                 self._last_signature = signature
                 self._last_apply = time.monotonic()
@@ -1823,6 +1824,12 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._last_error = f"Schreibvorgang nicht bestätigt: {type(err).__name__}"
             if failsafe_hold:
                 self._record_failsafe_attempt(monotonic_now, command_result == "confirmed", write_failed)
+        # Only a charge in effect on the device continues above the reserve
+        # (#291): confirmed now or, unchanged, by an earlier command.
+        self._standby_charging = (
+            result.decision_id == STANDBY_CHARGE_DECISION and mode == "Akku Netzladen"
+            and params["charge_power_w"] > 0 and self.write_enabled and not self.shadow_mode
+            and self._applied_mode == mode and self._last_signature == signature)
         if persistent_violation and not renew and not write_failed and self._violation_renewals >= VIOLATION_MAX_RENEWALS:
             self._last_error = f"Sperrverletzung hält trotz {VIOLATION_MAX_RENEWALS} Erneuerungen an"
         result.states["binary_sensor.opti_connection"] = "on" if self._online else "off"
@@ -2453,10 +2460,9 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 latched=self._standby_reserve_latched,
                 eligible=self.strategy_enabled and self.manual_mode is None,
                 timezone=dt_util.DEFAULT_TIME_ZONE,
-                charging=self._standby_charging,
+                # A write stop since the last cycle has cleared the applied mode.
+                charging=self._standby_charging and self._applied_mode == "Akku Netzladen",
             )
-            if held.decision_id != STANDBY_CHARGE_DECISION:
-                self._standby_charging = False
         except Exception as err:  # Without a verdict the strategy decides alone, no maintenance charge.
             _LOGGER.debug("Standby reserve unavailable: %s", type(err).__name__)
             self._standby_reserve_latched = False

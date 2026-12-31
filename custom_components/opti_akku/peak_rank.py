@@ -235,6 +235,16 @@ def _window_minimum(slots: Sequence[Slot], view: Sequence[int], index: int, own_
     return round(min(before_peak), 2) if before_peak else None
 
 
+def _prices_as_of_slot(slots: Sequence[Slot], index: int, timezone: tzinfo) -> list[float]:
+    """Prices the template will know in that slot.
+
+    After midnight the price series starts with that slot's day, so today's
+    prices do not count for the percentiles of a slot of tomorrow.
+    """
+    day = slots[index][0].astimezone(timezone).date()
+    return [slot[2] for slot in slots if slot[0].astimezone(timezone).date() >= day]
+
+
 def _below_feed_in(slots: Sequence[Slot], first: int, end: datetime, before: datetime, timezone: tzinfo, *,
                    feed_in: float, spread: float, surcharge: float, model: BatteryModel) -> int | None:
     """First slot starting before ``before`` in which decisions.yaml charges below the feed-in tariff.
@@ -252,10 +262,7 @@ def _below_feed_in(slots: Sequence[Slot], first: int, end: datetime, before: dat
         view = [i for i in range(len(slots)) if hour <= slots[i][0] < end]
         minimum = None
         if view:
-            # After midnight the price series starts with that slot's day, so
-            # today's prices do not count for the percentiles of a slot of tomorrow.
-            day = hour.date()
-            prices = [slot[2] for slot in slots if slot[0].astimezone(timezone).date() >= day]
+            prices = _prices_as_of_slot(slots, index, timezone)
             own_peaks, _percentile_peaks = _peaks_from_own_slot(
                 slots, view, index, prices=prices, surcharge=surcharge, spread=spread, model=model)
             minimum = _window_minimum(slots, view, index, own_peaks, spread=spread, model=model)
@@ -267,7 +274,8 @@ def _below_feed_in(slots: Sequence[Slot], first: int, end: datetime, before: dat
 def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, timezone: tzinfo, *,
             grid: bool, spread: float, feed_in: float, maxsoc: float,
             surcharge: float, charging: bool, model: BatteryModel,
-            load_hours: Any = None, fallback_load_kw: float = 0.8) -> tuple[int, str] | None:
+            load_hours: Any = None, fallback_load_kw: float = 0.8,
+            as_of_slot: bool = False) -> tuple[int, str] | None:
     """Erstes mögliches Netzladefenster, kein belastbarer Refill.
 
     Mirrors the grid branches of decisions.yaml as seen from that slot. Like
@@ -277,21 +285,28 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
     that pays off against the low before it (issue #276), with the lowest
     price plus the entry or hold band. A charge
     after the last peak protects nothing and does not count.
+
+    ``as_of_slot`` (standby reserve, #291) judges each slot with the prices
+    known then and applies the price level block of the precharge branch
+    (``vorlade_sperre``). The peak rank check does neither yet (#287).
     """
     if not grid:
         return None
     limit = next((i for i in range(first, len(slots)) if slots[i][0] >= end), len(slots))
     all_prices = [slot[2] for slot in slots]
     for index in range(first, limit):
-        if not any(index <= i < limit for i in peaks):
+        if not as_of_slot and not any(index <= i < limit for i in peaks):
             break
         price = slots[index][2]
+        prices = _prices_as_of_slot(slots, index, timezone) if as_of_slot else all_prices
+        if as_of_slot and _peak_percentile(sorted(prices), price) >= PEAK_PERCENTILE:
+            continue  # EXPENSIVE or VERY_EXPENSIVE: the strategy does not precharge.
         hour = _hour_start(slots[index][0], timezone)
         view = [i for i in range(limit) if slots[i][0] >= hour]
         # Window, peak-slot block and peak averages as the template sees them
         # in that slot: classified from its own full hour, not from now (#276).
         own_peaks, own_percentile = _peaks_from_own_slot(
-            slots, view, index, prices=all_prices, surcharge=surcharge, spread=spread, model=model)
+            slots, view, index, prices=prices, surcharge=surcharge, spread=spread, model=model)
         future_peaks = {i for i in view if i in own_peaks}
         # Spread average over percentile peaks, as the template; economic
         # peaks only when there is none (issue #231).

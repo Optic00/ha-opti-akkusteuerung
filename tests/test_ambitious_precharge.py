@@ -522,6 +522,14 @@ def test_hold_blocks_discharging():
     assert ap.apply(floor, HOLD, eligible=True, timezone=TZ) is floor
 
 
+def test_hold_does_not_open_charging_at_max_soc():
+    held = ap.apply(evaluation("peak_l3", "Akku Pause"), HOLD, eligible=True, timezone=TZ,
+                    charge_capped=True)
+    assert (held.decision_id, held.mode) == ("ambitious_precharge", "Akku Pause")
+    floor = evaluation("minimum_soc", "Akku Pause")
+    assert ap.apply(floor, HOLD, eligible=True, timezone=TZ, charge_capped=True) is floor
+
+
 def test_inactive_plan_or_ineligible_keeps_the_decision():
     original = evaluation()
     assert ap.apply(original, {"active": False}, eligible=True, timezone=TZ) is original

@@ -274,6 +274,7 @@ async def async_get_config_entry_diagnostics(
             "command_confirmation": data.get("command_confirmation"),
             "command_evidence": _command_evidence_summary(data.get("command_evidence")),
             "pause_pending": bool(data.get("pause_pending", False)),
+            "state_unsaved": data.get("state_unsaved") is True,
             "control_inactive": data.get("control_inactive") is True,
             "write_restore_blocked": data.get("write_restore_blocked"),
             "control_release": data.get("control_release"),

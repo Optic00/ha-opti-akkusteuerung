@@ -1041,7 +1041,10 @@ async def test_offline_unload_without_pause_blocks_reload_handover(hass, entry):
         inverter.async_apply.reset_mock()
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
-        assert all(call.args[0] != "Akku Pause" for call in inverter.async_apply.await_args_list[:1])
+        # The offline unload could not pause; the reloaded entry catches up.
+        assert before._stored_data()["pause_pending"] is True
+        assert [call.args[0] for call in inverter.async_apply.await_args_list] == ["Akku Pause"]
+        assert entry.runtime_data._stored_data()["pause_pending"] is False
         assert entry.runtime_data.manual_mode is None
         assert entry.runtime_data.write_enabled is False
         assert await hass.config_entries.async_unload(entry.entry_id)
@@ -2971,7 +2974,7 @@ async def test_owed_pause_is_not_redirected_to_a_new_binding(hass, entry):
     assert c._stored_data()["pause_binding"] == ["other"]
     with raises_translated(HomeAssistantError, "pause_other_binding"):
         await c.async_set_write_enabled(True)
-    await c._async_finish_huawei_pause()
+    await c._async_finish_pause()
     dev.async_shutdown_control.assert_not_awaited()
     await c.async_stop()
 
@@ -3835,6 +3838,7 @@ async def test_running_standard_journal_failure_does_not_interrupt_control(coord
 async def test_standard_journal_records_during_unchanged_command_cycle(coordinator):
     await coordinator._async_update_data()
     coordinator.write_enabled = True
+    coordinator._owe_pause()
     coordinator.data = {"shadow_status": "idle"}
     coordinator._store.async_save = AsyncMock()
     coordinator.async_refresh = AsyncMock()
@@ -3929,7 +3933,9 @@ async def test_journal_stop_and_restart_wait_for_inflight_sample(coordinator, ha
 
 async def test_update_does_not_await_blocked_journal_disk(coordinator, hass):
     """HA's async_refresh serializes updates; a stuck journal thread must not stall it."""
+    coordinator._identity = {"serial_number": "123456789"}
     coordinator.write_enabled = True
+    coordinator._owe_pause()
     await start_standard_journal(coordinator)
     append, entered, release = blocking_journal_append(coordinator._shadow, "sample")
     try:

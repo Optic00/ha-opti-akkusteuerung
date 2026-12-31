@@ -228,7 +228,7 @@ def test_disabling_observation_clears_private_buffer():
 
 
 def test_restore_rejects_corrupt_optional_gross_fields():
-    for bad in ("invalid", -1, float("inf"), 301):
+    for bad in (True, "invalid", -1, float("inf"), 301):
         model = SourceObservation()
         model.restore(
             {
@@ -248,6 +248,22 @@ def test_restore_rejects_corrupt_optional_gross_fields():
         )
         assert not model.bins
         assert model.binding is None
+
+
+def test_restore_keeps_full_bins_with_rounded_durations():
+    """Summed float durations may land just above 300 s; that is a full bin."""
+    row = {"seconds": 300.00000000000006, "native_ws": 1.0, "legacy_ws": 1.0,
+           "absolute_difference_ws": 0.0, "gross_seconds": 300.00000000000006}
+    saved = {"version": 1, "binding": "test", "events": [], "bins": {"0": row, "300": dict(row)}}
+    model = SourceObservation()
+    model.restore(saved)
+    assert set(model.bins) == {"0", "300"}
+    assert model.bins["0"]["seconds"] == model.bins["0"]["gross_seconds"] == 300
+
+    corrupt = SourceObservation()
+    row["seconds"] = 300.1
+    corrupt.restore(saved)
+    assert not corrupt.bins
 
 
 def test_clock_rollback_resets_observation_coverage():
@@ -278,6 +294,12 @@ def test_restore_rejects_untrusted_observation_shapes_and_values():
             "version": 1,
             "binding": "test",
             "bins": {"0": {**valid_row, "seconds": -1}},
+            "events": [],
+        },
+        {
+            "version": 1,
+            "binding": "test",
+            "bins": {"0": {**valid_row, "seconds": True}},
             "events": [],
         },
         {"version": 1, "binding": None, "bins": {}, "events": []},

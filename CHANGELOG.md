@@ -10,6 +10,33 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ### Behoben
 
+- **SMA: Pause wird nach einem Verbindungsausfall nachgeholt.** War der
+  Wechselrichter beim Ausschalten der Schreibfreigabe oder beim Entladen der
+  Integration nicht erreichbar, oder schlug die Pause fehl, konnte der letzte
+  Lade- oder Entladebefehl unbemerkt weiterwirken. Opti Akku merkt sich die
+  offene Pause jetzt auch über einen Neustart, meldet sie nach dem Ausschalten
+  sofort und holt sie nach, sobald der Wechselrichter wieder schreibbereit ist.
+  Bei Fehlern folgt der nächste Versuch frühestens nach zwei Minuten oder nach
+  einem Neuladen. Vor dem Schreiben prüft Opti Akku die Seriennummer erneut,
+  damit die Pause kein anderes Gerät trifft. Der
+  Diagnosesensor heißt jetzt „Ausstehende Pause“ statt „Ausstehende
+  Huawei-Pause“; bestehende Entitäts-IDs bleiben gleich.
+- **Gelerntes Verbrauchsprofil bleibt nach einem Neustart erhalten.** Eine
+  Rundungsabweichung in der doppelten Stunde der Zeitumstellung konnte dazu
+  führen, dass Opti Akku das gesamte gelernte Profil verwarf. Dasselbe betraf
+  die Quellenbeobachtung bei jedem vollständig gefüllten 5-Minuten-Abschnitt.
+- **Schreibfreigabe wirkt erst nach dem Speichern.** Beim Einschalten speichert
+  Opti Akku zuerst die später fällige Pause, dann darf der erste Befehl
+  gesendet werden. Schlägt das Speichern fehl, etwa bei vollem Datenträger,
+  bleibt die Freigabe aus und Opti Akku nennt den Grund. Auch das Ausschalten
+  wird nachgewiesen gespeichert, sonst wäre die Freigabe nach einem Neustart
+  wieder an; bis dahin erscheint eine Meldung. Beim Entladen
+  wartet die Integration außerdem eine noch laufende Abschaltpause ab, bevor sie
+  das Gerät freigibt.
+- **SMA ohne gespeicherte Seriennummer: keine Steuerung eines Ersatzgeräts.**
+  Antwortet bei aktiver Freigabe ein anderer Wechselrichter, stoppt Opti Akku
+  und meldet die geänderte Geräteidentität. Erst nach Aus- und erneutem
+  Einschalten der Schreibfreigabe wird das neue Gerät gesteuert.
 - **Erhaltungsladung vor geplantem Netzladen, wenn der Akku unter die Standby-Reserve sinkt (#291).**
   Die Standby-Reserve galt bei MinSOC ab Höhe der Reserve als erfüllt und sperrte sonst
   nur das Entladen. Durch den Eigenverbrauch sank ein Akku trotz MinSOC 10 % von

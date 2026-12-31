@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 import json
 from math import isfinite
 
+from .demand_accuracy import DURATION_TOLERANCE_SECONDS
 from .load_profile import LoadProfile
 from .plant import evaluate_plant
 from .source_quality import house_consumption_max_age, measurement_max_age, reported_recently
@@ -75,18 +76,22 @@ class SourceObservation:
                 if not isinstance(row, dict) or not key.isdigit():
                     return
                 if any(
-                    finite(row.get(k)) is None or row[k] < 0
+                    isinstance(row.get(k), bool) or finite(row.get(k)) is None or row[k] < 0
                     for k in ("seconds", "native_ws", "legacy_ws", "absolute_difference_ws")
                 ):
                     return
                 for field in ("gross_seconds", "gross_absolute_difference_ws"):
                     item = row.get(field, 0)
-                    if not isinstance(item, (int, float)) or finite(item) is None or item < 0:
+                    if isinstance(item, bool) or not isinstance(item, (int, float)) or finite(item) is None or item < 0:
                         return
-                if row["seconds"] > 300 or row.get("gross_seconds", 0) > 300:
+                # Summed float durations may exceed a full bin by a rounding error.
+                if max(row["seconds"], row.get("gross_seconds", 0)) > 300 + DURATION_TOLERANCE_SECONDS:
                     return
             self.binding = value["binding"]
-            self.bins = {k: dict(v) for k, v in bins.items()}
+            self.bins = {
+                k: {f: min(x, 300.0) if f in ("seconds", "gross_seconds") else x for f, x in v.items()}
+                for k, v in bins.items()
+            }
             self.events = [
                 e for e in events if isinstance(e, dict) and isinstance(e.get("at"), str)
             ]

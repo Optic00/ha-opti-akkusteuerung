@@ -636,7 +636,22 @@ nachträglich einem Gerätezustand zuordnen lässt.
 
 Beim Ausschalten versucht die Integration, den Wechselrichter in Pause zu
 setzen. Das ist ein Best-Effort-Vorgang. Hardware-, Netzwerk- oder
-Protokollfehler können den Stopp verhindern. Auch eine bestätigte Pause ist
+Protokollfehler können den Stopp verhindern. Dann bleibt die Pause offen: Der
+Diagnosesensor **Ausstehende Pause** und eine Meldung zeigen sie an, auch nach
+einem HA-Neustart. Opti Akku holt sie bei ausgeschalteter Schreibfreigabe nach,
+sobald das Gerät wieder schreibbereit ist, bei SMA also nicht in der nächtlichen
+Bereitschaft. Zwischen zwei Versuchen liegen mindestens zwei
+Minuten; nach einem Neuladen oder Neustart beginnt diese Frist neu.
+Voraussetzung sind dasselbe Gerät und die unveränderte Bestätigung, dass nur
+Opti Akku schreibt. Wer stattdessen eine andere Steuerung einsetzen will, muss
+diese Pause vorher abwarten oder die Bestätigung in den Optionen entfernen.
+Wurde ein SMA-Wechselrichter ausgetauscht, wird die alte Pause nicht nachgeholt;
+das alte Gerät dann selbst prüfen. Lässt sich die offene Pause keinem Gerät
+zuordnen, bleibt sie angezeigt, bis die Schreibfreigabe erneut ein- und
+ausgeschaltet wurde. Kann Home Assistant den Zustand nicht speichern, etwa bei
+vollem Datenträger, erscheint eine Meldung: Eine wiederhergestellte Steuerung
+sendet bis dahin keinen Befehl, und ein Ausschalten kann nach einem Neustart
+verloren sein. Opti Akku wiederholt das Speichern in jedem Abruf. Auch eine bestätigte Pause ist
 keine nachgewiesene dauerhafte Sperre. Ob und wann der Wechselrichter nach einem
 Timeout oder HA-Ausfall seine Eigenregelung übernimmt, wurde nicht unabhängig
 nachgewiesen. Der Diagnosesensor **Rückgabe an Gerätesteuerung** zeigt diese

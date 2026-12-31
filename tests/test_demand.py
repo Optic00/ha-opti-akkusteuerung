@@ -466,6 +466,31 @@ def test_restore_rejects_malformed_training_cells(cells):
     assert model.cells == {}
 
 
+def test_restore_keeps_training_after_a_rounded_dst_double_hour():
+    """Summed float durations may land just above 7200 s; that is valid history."""
+    cells = {
+        "2026-10-24|2|winter": [400 * 3600.0, 0.0, 0.0, 3600.0],
+        "2026-10-25|2|winter": [400 * 7200.0, 0.0, 0.0, 7200.000000000002],
+    }
+    model = DemandForecast()
+    model.restore({"version": 1, "fingerprint": "fixture", "cells": cells})
+    assert set(model.cells) == set(cells)
+    assert model.cells["2026-10-25|2|winter"][3] == 7200
+
+    # Energy at the power limit follows the clamp: a second restart keeps it.
+    cells["2026-10-25|2|winter"] = [50000 * 7200.000000000005, 0.0, 0.0, 7200.000000000005]
+    for _ in range(2):
+        model = DemandForecast()
+        model.restore({"version": 1, "fingerprint": "fixture", "cells": cells})
+        cells = model.cells
+        assert len(cells) == 2
+
+    corrupt = DemandForecast()
+    cells["2026-10-25|2|winter"][3] = 7200.1
+    corrupt.restore({"version": 1, "fingerprint": "fixture", "cells": cells})
+    assert corrupt.cells == {}
+
+
 def trained(base=500, learned_heat=0, **kwargs):
     data, options, states = fixture(**kwargs)
     model = DemandForecast()

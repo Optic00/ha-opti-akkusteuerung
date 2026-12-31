@@ -1549,7 +1549,7 @@
         }
       },
       "pause_pending": {
-        "name": "Ausstehende Huawei-Pause",
+        "name": "Ausstehende Pause",
         "state": {
           "pending": "Pause nicht bestätigt",
           "clear": "Keine offene Pause"
@@ -2300,6 +2300,12 @@
     "identity_unconfirmed": {
       "message": "Ohne bestätigte Geräteidentität bleibt die Schreibfreigabe gesperrt."
     },
+    "control_waits_for_save": {
+      "message": "Die Steuerung wartet: Home Assistant konnte den Zustand noch nicht speichern. Opti Akku versucht es weiter. Speicherplatz und Protokoll prüfen."
+    },
+    "state_not_saved": {
+      "message": "Die Schreibfreigabe bleibt aus: Home Assistant konnte den Zustand nicht speichern. Speicherplatz und Protokoll prüfen."
+    },
     "integration_stopping": {
       "message": "Die Integration wird gerade beendet. Nach dem Start erneut versuchen."
     },
@@ -2383,7 +2389,7 @@
     },
     "identity_changed": {
       "title": "{entry}: Geräteidentität hat sich geändert",
-      "description": "Der Wechselrichter von {entry} meldet eine andere Seriennummer als die eingerichtete. Opti Akku liest und schreibt ihn nicht mehr, die Schreibfreigabe bleibt gesperrt. Wurde das Gerät getauscht, die Verbindung unter Konfigurieren → Erweitert und Diagnose → Verbindung neu eingeben oder einen neuen Eintrag anlegen. Andernfalls prüfen, ob Host, Port und Unit-ID noch auf das richtige Gerät zeigen."
+      "description": "Der Wechselrichter von {entry} meldet eine andere Seriennummer als die eingerichtete. Opti Akku liest und schreibt ihn nicht mehr, die Schreibfreigabe bleibt gesperrt. Wurde das Gerät getauscht, die Verbindung unter Konfigurieren → Erweitert und Diagnose → Verbindung neu eingeben oder einen neuen Eintrag anlegen. Ist dort keine Seriennummer gespeichert, die Schreibfreigabe aus- und wieder einschalten, um das neue Gerät zu steuern. Ohne Tausch prüfen, ob Host, Port und Unit-ID noch auf das richtige Gerät zeigen."
     },
     "tibber_config": {
       "title": "{entry}: Tibber-Auswahl passt nicht mehr",

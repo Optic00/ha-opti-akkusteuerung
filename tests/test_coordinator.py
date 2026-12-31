@@ -2837,6 +2837,101 @@ async def test_offline_disable_persists_owed_huawei_pause_and_reconnect_finishes
     await c.async_stop()
 
 
+async def _huawei_coordinator(hass, entry):
+    hass.config_entries.async_update_entry(entry, data={
+        **entry.data, "backend": "huawei_solar", "shadow_mode": False})
+    dev = _phased_device()
+    dev.supported_modes = ("Akku Pause", "Akku schnell Entladen")
+    dev.async_probe.return_value = {**dev.async_probe.return_value, "backend_health": True}
+    dev.last_read_errors = {}
+    dev.last_write = None
+    engine = await hass.async_add_executor_job(StrategyEngine)
+    c = OptiCoordinator(hass, entry, dev, engine)
+    await c.async_restore()
+    c.settings["input_boolean.akku_opti_automatik"] = True
+    c.manual_mode = "Akku schnell Entladen"
+    c.write_enabled = c._pause_pending = True
+    c._pause_binding = c._writer_binding
+    await c._async_update_data()
+    dev.async_apply.reset_mock()
+    return c, dev
+
+
+async def test_huawei_missing_measurement_still_writes_the_safety_pause(hass, entry):
+    """One missing required value makes decisions unsafe, but the actuators still work."""
+    c, dev = await _huawei_coordinator(hass, entry)
+    try:
+        dev.last_read_errors = {"grid_power_w": "missing_or_stale"}
+        data = await c._async_update_data()
+        assert data["online"] is False and data["mode"] == "Akku Pause"
+        dev.async_apply.assert_awaited_once()
+        assert dev.async_apply.await_args.args[0] == "Akku Pause"
+        assert data["command_result_this_update"] == "confirmed"
+        assert data["command_evidence"]["status"] == "completed"
+        # Confirmed: not repeated every cycle.
+        await c._async_update_data()
+        dev.async_apply.assert_awaited_once()
+        # Only the pause passes; without a validated backend nothing is sent.
+        assert not c._write_ready({"write_ready": False}, "Akku schnell Entladen")
+        c._last_signature = c._last_apply = None
+        dev.async_probe.return_value = {**dev.async_probe.return_value, "backend_health": False}
+        await c._async_update_data()
+        dev.async_apply.assert_awaited_once()
+    finally:
+        await c.async_stop()
+
+
+async def test_huawei_missing_measurement_still_allows_the_failsafe_pause(hass, entry):
+    c, dev = await _huawei_coordinator(hass, entry)
+    try:
+        dev.last_read_errors = {"soc": "missing_or_stale"}
+        await c._async_update_data()
+        connection = {"write_ready": False}
+        assert not c._online and c._failsafe_pause_possible(connection)
+        c._huawei_healthy = False
+        assert not c._failsafe_pause_possible(connection)
+    finally:
+        await c.async_stop()
+
+
+async def test_huawei_missing_measurement_still_pauses_on_write_disable(hass, entry):
+    c, dev = await _huawei_coordinator(hass, entry)
+    try:
+        dev.last_read_errors = {"soc": "missing_or_stale"}
+        await c._async_update_data()
+        await c.async_set_write_enabled(False)
+        dev.async_shutdown_control.assert_awaited_once()
+        assert not c._pause_pending
+    finally:
+        await c.async_stop()
+
+
+async def test_huawei_missing_measurement_still_finishes_an_owed_pause(hass, entry):
+    c, dev = await _huawei_coordinator(hass, entry)
+    try:
+        dev.async_probe.side_effect = RuntimeError("offline")
+        await c._async_update_data()
+        await c.async_set_write_enabled(False)
+        dev.async_shutdown_control.assert_not_awaited()
+        assert c._pause_pending
+        dev.async_probe.side_effect = None
+        dev.last_read_errors = {"soc": "missing_or_stale"}
+        await c._async_update_data()
+        dev.async_shutdown_control.assert_awaited_once()
+        assert not c._pause_pending
+    finally:
+        await c.async_stop()
+
+
+async def test_huawei_missing_measurement_still_pauses_on_unload(hass, entry):
+    c, dev = await _huawei_coordinator(hass, entry)
+    dev.last_read_errors = {"soc": "missing_or_stale"}
+    await c._async_update_data()
+    await c.async_stop()
+    dev.async_shutdown_control.assert_awaited_once()
+    assert not c.pause_unconfirmed
+
+
 async def test_disabling_writes_waits_for_persisted_off_state(coordinator):
     coordinator.write_enabled = True
     coordinator._online = False

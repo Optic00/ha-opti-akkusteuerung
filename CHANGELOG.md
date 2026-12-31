@@ -32,6 +32,14 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   schaltet Opti den Schalter danach frisch aus und meldet nur Erfolg, wenn alle sechs Pausenziele zugleich
   stimmen. Weicht eine bestätigte Grenze während eines Wechsels fremd ab, bricht
   Opti in die Pause ab, statt sie neu zu setzen. Das gilt für alle Huawei-Anlagen.
+- **Huawei: Sicherheitspause bleibt nicht mehr aus.** Fehlte ein einzelner
+  Pflichtmesswert, zeigte Opti „Akku Pause“ an, schrieb sie aber nicht, auch nicht
+  beim Ausschalten der Schreibfreigabe oder beim Entladen der Integration. Die
+  Pause geht jetzt raus, solange Gerätebindung und Stellgrößen gültig sind.
+  Außerdem konnte eine gesendete, noch unbestätigte Leistungsgrenze eine als
+  bestätigt gemeldete Pause überleben, weil HA noch 0 W anzeigte (#292). 0 W wird
+  dann erneut gesendet und muss danach neu gemeldet werden. Nicht an einer
+  Huawei-Anlage geprüft.
 - **Unbekannte Entscheidung in „nur Laden“ lädt nur aus PV.** Verdeckt ein
   Template-Fehler die Entscheidung, gilt in „nur Laden“ wie schon in „Dynamisch“
   keine Mindestladeleistung mehr, damit ein verdecktes Balancing-Haltefenster

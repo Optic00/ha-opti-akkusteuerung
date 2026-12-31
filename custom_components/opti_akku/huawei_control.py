@@ -10,7 +10,7 @@ operation. Persistent Huawei settings do not have the forced-command lease.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 import math
 import time
 from typing import Any
@@ -48,6 +48,7 @@ NUMBER_KEYS = {
     "grid_limit": "storage_power_of_charge_from_grid",
     "cutoff_soc": "storage_grid_charge_cutoff_state_of_charge",
 }
+POWER_ROLES = ("charge_limit", "discharge_limit", "grid_limit")
 MSC = "maximise_self_consumption"
 TOU = "time_of_use_luna2000"
 TOU_PERIODS = "00:00-23:59/1234567/+"
@@ -88,13 +89,15 @@ class HuaweiController:
         self._pending = None
         self._touched = False
         self._expected: dict[str, Any] = {}
-        self._refresh_requested = False
         self._cleanup_at: float | None = None
         self._cleanup_ok = False
         # A grid charge 'on' was sent; its readback may still be in flight.
         # Starts set: a previous controller (before a reload) may have sent
         # one, so the first 'off' needs fresh evidence (#286 review R3).
         self._grid_on_sent = True
+        # Likewise for the power limits: roles with any value sent and no freshly
+        # confirmed 0 W since. A shown 0 W is then no evidence (#292).
+        self._power_sent = set(POWER_ROLES)
 
     def validate(self, *, check_states: bool = True) -> str:
         """Recheck ownership, availability, units, capabilities before every call."""
@@ -231,6 +234,8 @@ class HuaweiController:
             value = self._target(role, float(value))
             service = "set_value"
             data["value"] = value
+            if role in POWER_ROLES:
+                self._power_sent.add(role)
         elif domain == "select":
             service = "select_option"
             data["option"] = value
@@ -248,33 +253,6 @@ class HuaweiController:
             if self._matches(role, value):
                 return
         raise HuaweiControlError(f"Readback did not confirm {role}")
-
-    async def _force(
-        self, service: str, extra: dict, expected: str, current: Callable[[], bool]
-    ) -> None:
-        # Even a pre-existing 'Stopped'/'Discharging' string is not evidence that
-        # this call took effect. Require a newly reported configuration state.
-        for _ in range(2):
-            sent = dt_util.utcnow()
-            await self._call(
-                "huawei_solar",
-                service,
-                {"device_id": self.validate(check_states=False), **extra},
-                current,
-            )
-            await self._call(
-                "homeassistant",
-                "update_entity",
-                {"entity_id": self.controls["forced_status"]},
-                current,
-            )
-            for _ in range(15):
-                self._guard(current)
-                state = self._state("forced_status")
-                if state.state.lower() == expected and state.last_reported >= sent:
-                    return
-                await self._sleep(1)
-        raise HuaweiControlError("Forced-command status not freshly confirmed")
 
     def _targets(self, mode: str, parameters: Mapping[str, float]) -> dict[str, float | str]:
         if mode not in MODES:
@@ -331,68 +309,120 @@ class HuaweiController:
             and not self._number(parameters.get(PV_SURPLUS_ONLY, 0.0)) > 0
         )
 
-    async def _grid_off_fresh(self, current: Callable[[], bool]) -> None:
-        """Switch grid charging off even if HA still shows 'off'.
+    async def _restrict(
+        self, targets: Iterable[tuple[str, Any]], current: Callable[[], bool]
+    ) -> list[Exception]:
+        """Send all restrictions first, then confirm them together.
 
-        After an unconfirmed 'on', the old 'off' state is no evidence: the
-        inverter may report 'on' later. Send 'off' and require a state
-        reported after this command (#286 review).
+        Waiting for one readback must not keep the others from being sent
+        within the cleanup budget. After an unconfirmed 'on' or positive limit
+        a shown 'off' or 0 W is no evidence: the inverter may report the
+        earlier command later. Such a role is sent anyway and needs a state
+        reported afterwards (#286 review, #292).
         """
-        entity_id = self.controls["grid_charge"]
+        failures: list[Exception] = []
+        open_targets = [
+            (role, value)
+            for role, value in targets
+            if role == "force_stop" or self._needs_fresh(role, value) or not self._shows(role, value)
+        ]
         for _ in range(2):
-            await self._call("switch", "turn_off", {"entity_id": entity_id}, current)
-            # Baseline after the blocking turn_off: a report from before or
-            # during dispatch is no evidence; the refresh below must answer
-            # (#286 Sourcery review).
-            sent = dt_util.utcnow()
-            await self._call("homeassistant", "update_entity", {"entity_id": entity_id}, current)
-            for _ in range(15):
+            sent = {}
+            for role, value in open_targets:
+                try:
+                    sent[role] = await self._send_restriction(role, value, current)
+                except Exception as err:
+                    failures.append(err)
+            open_targets = [item for item in open_targets if item[0] in sent]
+            # Only after every restriction is out, and together: a hanging
+            # refresh must not use up the budget. It is no failure by itself,
+            # the regular polling may still answer.
+            await asyncio.gather(
+                *(self._refresh(role, current) for role, _ in open_targets), return_exceptions=True)
+            for wait in range(16):
+                if wait:
+                    await self._sleep(1)
                 self._guard(current)
-                state = self._state("grid_charge")
-                if state.state.lower() == "off" and state.last_reported >= sent:
-                    self._grid_on_sent = False
-                    return
-                await self._sleep(1)
-        raise HuaweiControlError("Grid charge off not freshly confirmed")
+                for role, value in list(open_targets):
+                    try:
+                        if self._confirmed(role, value, sent[role]):
+                            open_targets.remove((role, value))
+                    except Exception as err:
+                        failures.append(err)
+                        open_targets.remove((role, value))
+                if not open_targets:
+                    return failures
+        failures.append(HuaweiControlError(
+            "Restriction not confirmed: " + ", ".join(role for role, _ in open_targets)))
+        return failures
+
+    def _shows(self, role: str, value: Any) -> bool:
+        try:
+            return self._matches(role, value)
+        except HuaweiControlError:
+            return False  # Unavailable: still try to send it.
+
+    async def _refresh(self, role: str, current: Callable[[], bool]) -> None:
+        control = "forced_status" if role.startswith("force_") else role
+        await self._call(
+            "homeassistant", "update_entity", {"entity_id": self.controls[control]}, current)
+
+    async def _send_restriction(self, role: str, value: Any, current: Callable[[], bool]) -> Any:
+        """Send one restriction and return the baseline for its confirmation."""
+        if role == "force_stop":
+            await self._call("huawei_solar", "stop_forcible_charge",
+                             {"device_id": self.validate(check_states=False)}, current)
+        elif role == "grid_charge":
+            self._grid_on_sent = True  # every sent 'off' needs its own fresh report
+            await self._call("switch", "turn_off", {"entity_id": self.controls[role]}, current)
+        else:
+            self._power_sent.add(role)
+            await self._call(
+                "number", "set_value", {"entity_id": self.controls[role], "value": value}, current)
+        # Baseline after the blocking command: a report from before or during
+        # dispatch is no evidence; the refresh afterwards must answer (#286
+        # Sourcery review).
+        return dt_util.utcnow()
 
     async def _pause(self, current: Callable[[], bool]) -> None:
         # Try every restriction even when another fails. Never restore positive
         # limits or change mode after an unconfirmed zero restriction.
-        failures = []
-        for role, target in (
-            ("charge_limit", 0.0),
-            ("discharge_limit", 0.0),
-            ("grid_limit", 0.0),
-            ("grid_charge", "off"),
-        ):
-            try:
-                if role == "grid_charge" and self._grid_on_sent:
-                    await self._grid_off_fresh(current)
-                else:
-                    await self._set(role, target, current)
-            except Exception as err:
-                failures.append(err)
-        try:
-            await self._force("stop_forcible_charge", {}, "stopped", current)
-        except Exception as err:
-            failures.append(err)
+        failures = await self._restrict(
+            (
+                ("charge_limit", 0.0),
+                ("discharge_limit", 0.0),
+                ("grid_limit", 0.0),
+                ("grid_charge", "off"),
+                ("force_stop", {}),
+            ),
+            current,
+        )
+        # A limit confirmed early may have moved while the others were pending.
+        if not failures and not self._restrictions_hold():
+            raise HuaweiControlError("Huawei restriction changed during cleanup")
         if not failures:
-            mode_changed = not self._matches("mode", MSC)
-            await self._set("mode", MSC, current)
             # Huawei may change the grid switch with the mode and HA may still
             # show the old 'off'; after a mode change confirm 'off' freshly and
             # verify every pause target together (#286 review R3, Sourcery).
-            if self._grid_on_sent or mode_changed:
-                await self._grid_off_fresh(current)
-            else:
-                await self._set("grid_charge", "off", current)
-            if not self._pause_holds():
+            # Set before the command: it may be sent and still fail afterwards.
+            if not self._matches("mode", MSC):
+                self._grid_on_sent = True
+            # A retry of the mode command must not follow a restriction that has
+            # moved; the grid switch is checked below, it may move with the mode.
+            await self._set("mode", MSC, lambda: current()
+                            and all(self._matches(role, 0.0) for role in POWER_ROLES)
+                            and self._matches("forced_status", "stopped"))
+            failures = await self._restrict((("grid_charge", "off"),), current)
+            if not failures and not self._pause_holds():
                 raise HuaweiControlError("Huawei pause targets changed during cleanup")
         if failures:
             raise HuaweiControlError("Huawei pause not fully confirmed") from failures[0]
 
     def _pause_holds(self) -> bool:
         """All six pause targets at once (#286 review R3/R4)."""
+        return self._restrictions_hold() and self._matches("mode", MSC)
+
+    def _restrictions_hold(self) -> bool:
         return all(
             self._matches(role, value)
             for role, value in (
@@ -400,7 +430,6 @@ class HuaweiController:
                 ("discharge_limit", 0.0),
                 ("grid_limit", 0.0),
                 ("grid_charge", "off"),
-                ("mode", MSC),
                 ("forced_status", "stopped"),
             )
         )
@@ -513,26 +542,30 @@ class HuaweiController:
             )
         return steps
 
-    def _fresh_off(self, role: str, value: Any) -> bool:
-        """Grid charge 'off' while an earlier 'on' is still unexplained.
+    def _needs_fresh(self, role: str, value: Any) -> bool:
+        """'Off' or 0 W while an earlier 'on' or positive limit is unexplained.
 
-        Then an 'off' already shown in HA is no evidence (#286 review): the
-        step is sent anyway and needs a state reported after it.
+        Then the same value already shown in HA is no evidence (#286 review,
+        #292): the step is sent anyway and needs a state reported after it.
         """
-        return role == "grid_charge" and value == "off" and self._grid_on_sent
+        if role == "grid_charge":
+            return value == "off" and self._grid_on_sent
+        return role in self._power_sent and value == 0
 
     def _confirmed(self, role: str, value: Any, sent: Any) -> bool:
         if role.startswith("force_"):
             state = self._state("forced_status")
             expected = "stopped" if role == "force_stop" else "discharging"
             return state.state.lower() == expected and state.last_reported >= sent
-        if self._fresh_off(role, value):
-            state = self._state("grid_charge")
-            if state.state.lower() == "off" and state.last_reported >= sent:
+        matches = self._matches(role, value)
+        fresh = matches and self._state(role).last_reported >= sent
+        if self._needs_fresh(role, value):
+            if fresh and role == "grid_charge":
                 self._grid_on_sent = False
-                return True
-            return False
-        return self._matches(role, value)
+            elif fresh:
+                self._power_sent.discard(role)
+            return fresh
+        return matches
 
     async def _advance(self, role: str, value: Any, current: Callable[[], bool]) -> None:
         # Poll on coordinator ticks, never stretch the captured decision's
@@ -542,19 +575,6 @@ class HuaweiController:
             if self._confirmed(role, value, sent):
                 self._pending = None
                 return
-            fresh_off = self._fresh_off(role, value)
-            if (role.startswith("force_") or fresh_off) and not self._refresh_requested:
-                await self._call(
-                    "homeassistant",
-                    "update_entity",
-                    {"entity_id": self.controls["grid_charge" if fresh_off else "forced_status"]},
-                    current,
-                )
-                self._refresh_requested = True
-                if self._confirmed(role, value, sent):
-                    self._pending = None
-                    return
-                raise PendingCommandError("Awaiting forced-status refresh")
             if time.monotonic() - at < 15:
                 raise PendingCommandError("Awaiting Huawei readback")
             if attempts >= 2:
@@ -563,7 +583,7 @@ class HuaweiController:
             attempts = 0
             if (
                 role in CONTROL_DOMAINS
-                and not self._fresh_off(role, value)
+                and not self._needs_fresh(role, value)
                 and self._matches(role, value)
             ):
                 return
@@ -574,6 +594,8 @@ class HuaweiController:
                 value = self._target(role, float(value))
                 service = "set_value"
                 data["value"] = value
+                if role in POWER_ROLES:
+                    self._power_sent.add(role)
             elif domain == "select":
                 service = "select_option"
                 data["option"] = value
@@ -592,15 +614,20 @@ class HuaweiController:
                 "device_id": self.validate(),
                 **({"periods": value} if role == "tou" else value),
             }
-        sent = dt_util.utcnow()
+        if role in ("mode", "tou"):
+            # As in _pause: Huawei may change the grid switch with the mode.
+            self._grid_on_sent = True
         self._touched = True
         self._cleanup_at = None
         await self._call(domain, service, data, current)
         if role == "tou":
             # API limitation, explicitly documented: no independent table readback.
             return
-        self._refresh_requested = False
+        # As in cleanup: only a report from after the command counts.
+        sent = dt_util.utcnow()
         self._pending = (sent, time.monotonic(), attempts + 1)
+        if role.startswith("force_") or self._needs_fresh(role, value):
+            await self._refresh(role, current)
         if self._confirmed(role, value, sent):
             self._pending = None
             return
@@ -619,6 +646,8 @@ class HuaweiController:
         if (
             self._pending is not None
             and prior_first[0] in safe
+            # A 0 W still waiting for its fresh report is not confirmed yet.
+            and not self._needs_fresh(*prior_first)
             and self._matches(prior_first[0], prior_first[1])
         ):
             own_role = prior_first[0]

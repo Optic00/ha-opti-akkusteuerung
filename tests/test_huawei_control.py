@@ -1,6 +1,7 @@
 """Synthetic HA services; no inverter is contacted."""
 
 from unittest.mock import AsyncMock, patch
+import asyncio
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -224,13 +225,16 @@ async def test_invalid_step_and_mode_fail_before_service_calls(hass):
 
 async def test_force_command_exhaustion_is_explicit(hass):
     c, _, _ = make_controller(hass)
+    calls = []
 
-    async def ignored(_call):
-        return None
+    async def ignored(call):
+        calls.append(call.service)
 
     hass.services.async_register("huawei_solar", "stop_forcible_charge", ignored)
-    with pytest.raises(HuaweiControlError, match="not freshly confirmed"):
-        await c._force("stop_forcible_charge", {}, "running", lambda: True)
+    hass.services.async_register("homeassistant", "update_entity", ignored)
+    failures = await c._restrict((("force_stop", {}),), lambda: True)
+    assert [str(err) for err in failures] == ["Restriction not confirmed: force_stop"]
+    assert calls.count("stop_forcible_charge") == 2
 
 
 async def test_pause_collects_force_failure_after_zero_restrictions(hass):
@@ -293,10 +297,11 @@ async def test_all_modes_confirm_targets(hass, mode):
             if data.get("entity_id") in (CONTROLS["charge_limit"], CONTROLS["discharge_limit"])
         )
     if mode == FAST_DISCHARGE:
-        assert calls[-1][1:] == (
+        assert calls[-2][1:] == (
             "forcible_discharge",
             {"device_id": c.validate(), "power": 1000, "duration": 30},
         )
+        assert calls[-1][1:] == ("update_entity", {"entity_id": CONTROLS["forced_status"]})
 
 
 async def test_02c_capacity_and_ceiling(hass):
@@ -343,15 +348,34 @@ async def test_pending_readback_retries_once(hass):
 
 
 async def test_stale_force_status_not_confirmation(hass):
-    c, _, _ = make_controller(hass)
+    c, _, handler = make_controller(hass)
 
     async def ignored(call):
-        pass
+        if call.data.get("entity_id", CONTROLS["forced_status"]) != CONTROLS["forced_status"]:
+            await handler(call)
 
     hass.services.async_register("huawei_solar", "stop_forcible_charge", ignored)
+    hass.services.async_register("homeassistant", "update_entity", ignored)
     with pytest.raises(PendingCommandError):
         await c.apply(AUTO, PARAMS, lambda: True)
     assert c.last_write is None and c._steps[0][0] == "force_stop"
+
+
+async def test_stopped_report_during_dispatch_is_no_confirmation(hass):
+    """The stop command is lost; an old 'Stopped' lands while it is sent."""
+    c, calls, handler = make_controller(hass)
+
+    async def silent_status(call):
+        if call.data["entity_id"] != CONTROLS["forced_status"]:
+            await handler(call)
+
+    hass.services.async_register("homeassistant", "update_entity", silent_status)
+    for _ in range(3):
+        with pytest.raises(PendingCommandError):
+            await c.apply(PAUSE, PARAMS, lambda: True)
+    assert c._steps[0][0] == "force_stop"
+    assert not await c._cleanup()
+    assert not any(service == "select_option" for _, service, _ in calls)
 
 
 async def test_stale_intent_cleanup_locks(hass):
@@ -576,6 +600,286 @@ async def test_drifted_confirmed_zero_aborts_instead_of_tightening(hass):
     assert float(hass.states.get(CONTROLS["charge_limit"]).state) == 0
 
 
+@pytest.mark.parametrize("role", ["charge_limit", "discharge_limit", "grid_limit"])
+async def test_shutdown_pause_overrides_positive_limit_still_in_flight(hass, role):
+    """#292: a shown 0 W is no evidence while a positive limit is unconfirmed."""
+    c, calls, handler = make_controller(hass)
+    c.device.read_only = False
+    entity = CONTROLS[role]
+    inverter = {}
+
+    async def delayed_readback(call):
+        if call.data["entity_id"] == entity and call.data["value"] > 0:
+            calls.append((call.domain, call.service, dict(call.data)))
+            inverter[entity] = call.data["value"]  # accepted, HA still shows 0 W
+            return
+        inverter[call.data["entity_id"]] = call.data["value"]
+        await handler(call)
+
+    hass.services.async_register("number", "set_value", delayed_readback)
+    for _ in range(20):
+        with pytest.raises(PendingCommandError):
+            await c.apply(GRID_CHARGE if role == "grid_limit" else AUTO, PARAMS, lambda: True)
+        if inverter.get(entity, 0) > 0:
+            break
+    assert inverter[entity] > 0 and float(hass.states.get(entity).state) == 0
+    await c.device.async_shutdown_control()
+    assert inverter[entity] == 0
+    assert not c._power_sent
+
+
+@pytest.mark.parametrize("reported", [False, True])
+async def test_shutdown_pause_needs_limit_reported_after_the_zero(hass, reported):
+    """#292: without a state reported after 0 W was sent, the pause stays owed."""
+    c, calls, handler = make_controller(hass)
+    c.device.read_only = False
+    entity = CONTROLS["charge_limit"]
+    hass.states.async_set(entity, 0, hass.states.get(entity).attributes)
+
+    async def silent(call):
+        calls.append((call.domain, call.service, dict(call.data)))
+        if call.data["entity_id"] != entity:
+            await handler(call)
+
+    async def refresh(call):
+        if reported or call.data["entity_id"] != entity:
+            await handler(call)
+
+    hass.services.async_register("number", "set_value", silent)
+    hass.services.async_register("homeassistant", "update_entity", refresh)
+    if reported:
+        await c.device.async_shutdown_control()
+    else:
+        with pytest.raises(HuaweiControlError):
+            await c.device.async_shutdown_control()
+    assert ("number", "set_value", {"entity_id": entity, "value": 0.0}) in calls
+    assert ("charge_limit" in c._power_sent) is not reported
+
+
+async def test_silent_power_limits_do_not_starve_the_other_restrictions(hass):
+    """The 80 s cleanup budget must cover every restriction, not one after another."""
+    c, calls, handler = make_controller(hass)
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+
+    async def silent(call):
+        calls.append((call.domain, call.service, dict(call.data)))
+        if not call.data["entity_id"].startswith("number."):
+            await handler(call)
+
+    c._sleep = sleep
+    hass.services.async_register("number", "set_value", silent)
+    hass.services.async_register("homeassistant", "update_entity", silent)
+    assert not await c._cleanup()
+    services = [service for _, service, _ in calls]
+    assert services.count("turn_off") == services.count("stop_forcible_charge") == 1
+    assert sum(slept) <= 30
+    assert not any(service == "select_option" for service in services)
+    assert c._power_sent == {"charge_limit", "discharge_limit", "grid_limit"}
+
+
+async def test_hanging_refreshes_run_together_after_all_restrictions(hass):
+    c, calls, handler = make_controller(hass)
+    waiting = 0
+    all_waiting = asyncio.Event()
+
+    async def hanging(call):
+        nonlocal waiting
+        waiting += 1
+        services = [service for _, service, _ in calls]
+        assert "turn_off" in services and "stop_forcible_charge" in services
+        if waiting == 5:
+            all_waiting.set()
+        await all_waiting.wait()  # returns only if all five run at once
+        raise RuntimeError("no answer")
+
+    hass.services.async_register("homeassistant", "update_entity", hanging)
+
+    async def sleep(_seconds):
+        for role in ("charge_limit", "discharge_limit", "grid_limit", "grid_charge", "forced_status"):
+            state = hass.states.get(CONTROLS[role])
+            hass.states.async_set(CONTROLS[role], state.state, state.attributes)
+
+    c._sleep = sleep
+    targets = (("charge_limit", 0.0), ("discharge_limit", 0.0), ("grid_limit", 0.0),
+               ("grid_charge", "off"), ("force_stop", {}))
+    # A failed refresh is no failure once the regular polling answers.
+    async with asyncio.timeout(5):
+        assert not await c._restrict(targets, lambda: True)
+
+
+async def test_limit_moving_during_cleanup_blocks_the_mode_change(hass):
+    c, calls, handler = make_controller(hass)
+    charge, discharge = CONTROLS["charge_limit"], CONTROLS["discharge_limit"]
+
+    async def slow_discharge(call):
+        if call.data["entity_id"] != discharge:
+            await handler(call)
+
+    async def sleep(_seconds):
+        hass.states.async_set(charge, 2000, hass.states.get(charge).attributes)
+        hass.states.async_set(discharge, 0, hass.states.get(discharge).attributes)
+
+    c._sleep = sleep
+    hass.services.async_register("homeassistant", "update_entity", slow_discharge)
+    assert not await c._cleanup()
+    assert not any(service == "select_option" for _, service, _ in calls)
+
+
+async def test_foreign_limit_after_a_confirmed_pause_needs_fresh_zero(hass):
+    c, calls, handler = make_controller(hass)
+    entity = CONTROLS["charge_limit"]
+    assert await c._cleanup() and not c._power_sent
+    c._cleanup_at = None
+    hass.states.async_set(entity, 2000, hass.states.get(entity).attributes)
+
+    async def silent(call):
+        if call.data["entity_id"] != entity:
+            await handler(call)
+
+    # The 0 W command is lost, an old 0 W is reported while it is sent.
+    hass.services.async_register("homeassistant", "update_entity", silent)
+    assert not await c._cleanup()
+    assert c._power_sent == {"charge_limit"}
+
+
+@pytest.mark.parametrize("mode", [PAUSE, AUTO])
+async def test_regular_mode_change_switches_grid_charge_off_again(hass, mode):
+    """The inverter enables grid charging with the mode, HA still shows 'off'."""
+    c, calls, handler = make_controller(hass)
+    c._grid_on_sent = False
+    hass.states.async_set(CONTROLS["mode"], TOU, hass.states.get(CONTROLS["mode"]).attributes)
+    await c.apply(mode, PARAMS, lambda: True)
+    mode_call = next(i for i, (_, service, _) in enumerate(calls) if service == "select_option")
+    off = ("switch", "turn_off", {"entity_id": CONTROLS["grid_charge"]})
+    assert off in calls[mode_call:]
+    if mode == AUTO:
+        positive = next(i for i, (_, _, data) in enumerate(calls) if data.get("value", 0) > 0)
+        assert calls.index(off, mode_call) < positive
+
+
+async def test_grid_switch_stays_owed_after_an_aborted_mode_change(hass):
+    c, calls, handler = make_controller(hass)
+    entity = CONTROLS["discharge_limit"]
+    hass.states.async_set(CONTROLS["mode"], TOU, hass.states.get(CONTROLS["mode"]).attributes)
+
+    async def mode_with_foreign_limit(call):
+        await handler(call)
+        hass.states.async_set(entity, 2000, hass.states.get(entity).attributes)
+
+    hass.services.async_register("select", "select_option", mode_with_foreign_limit)
+    assert not await c._cleanup()
+    calls.clear()
+    c._cleanup_at = None
+    assert await c._cleanup()
+    assert ("switch", "turn_off", {"entity_id": CONTROLS["grid_charge"]}) in calls
+
+
+@pytest.mark.parametrize("moved", ["discharge_limit", "forced_status"])
+async def test_restriction_moving_during_the_mode_change_stops_its_retry(hass, moved):
+    c, calls, handler = make_controller(hass)
+    entity = CONTROLS[moved]
+    hass.states.async_set(CONTROLS["mode"], TOU, hass.states.get(CONTROLS["mode"]).attributes)
+
+    async def lost_mode(call):
+        calls.append((call.domain, call.service, dict(call.data)))
+        hass.states.async_set(entity, 2000 if moved == "discharge_limit" else "Discharging",
+                              hass.states.get(entity).attributes)
+
+    hass.services.async_register("select", "select_option", lost_mode)
+    assert not await c._cleanup()
+    assert sum(service == "select_option" for _, service, _ in calls) == 1
+
+
+async def test_zero_reported_during_dispatch_after_a_confirmed_limit(hass):
+    """The 0 W command is lost although HA shows 0 W while it is sent."""
+    c, calls, handler = make_controller(hass)
+    entity = CONTROLS["charge_limit"]
+    await c.apply(AUTO, PARAMS, lambda: True)
+    assert float(hass.states.get(entity).state) > 0 and "charge_limit" in c._power_sent
+
+    async def silent(call):
+        if call.data["entity_id"] != entity:
+            await handler(call)
+
+    hass.services.async_register("homeassistant", "update_entity", silent)
+    assert not await c._cleanup()
+    assert not any(service == "select_option" for _, service, _ in calls[-20:])
+
+
+async def test_report_in_the_last_waiting_second_confirms(hass):
+    c, _, handler = make_controller(hass)
+    entity = CONTROLS["charge_limit"]
+    seconds = 0
+
+    async def sleep(_seconds):
+        nonlocal seconds
+        seconds += 1
+        if seconds % 15 == 0:
+            hass.states.async_set(entity, 0, hass.states.get(entity).attributes)
+
+    async def late(call):
+        if call.data["entity_id"] != entity:
+            await handler(call)
+
+    c._sleep = sleep
+    hass.services.async_register("number", "set_value", late)
+    hass.services.async_register("homeassistant", "update_entity", late)
+    assert not await c._restrict((("charge_limit", 0.0),), lambda: True)
+    assert seconds == 15
+
+
+async def test_stale_zero_reported_during_dispatch_releases_nothing(hass):
+    """A 0 W read before the inverter got the command is no confirmation."""
+    c, calls, handler = make_controller(hass)
+
+    async def stale(call):
+        if call.data["entity_id"] != CONTROLS["charge_limit"]:
+            await handler(call)
+        elif call.service == "set_value":
+            await handler(call)  # still the old reading
+        # the refresh afterwards stays unanswered
+
+    hass.services.async_register("number", "set_value", stale)
+    hass.services.async_register("homeassistant", "update_entity", stale)
+    for _ in range(3):
+        with pytest.raises(PendingCommandError):
+            await c.apply(GRID_CHARGE, PARAMS, lambda: True)
+    assert "charge_limit" in c._power_sent
+    # A changed target must not turn the stale 0 W into a confirmed bound.
+    with pytest.raises(PendingCommandError):
+        await c.apply(GRID_CHARGE, {**PARAMS, "charge_power_w": 900}, lambda: True)
+    assert "charge_limit" not in c._expected
+    assert not any(data.get("value", 0) > 0 for _, _, data in calls)
+    assert not any(service in ("set_tou_periods", "turn_on") for _, service, _ in calls)
+
+
+async def test_pause_mode_resends_zero_after_unconfirmed_positive_limit(hass):
+    """#292: the regular pause command must not trust the old 0 W either."""
+    c, calls, handler = make_controller(hass)
+    for _ in range(10):
+        try:
+            await c.apply(PAUSE, PARAMS, lambda: True)
+            break
+        except PendingCommandError:
+            continue
+    assert c.last_mode == PAUSE and not c._power_sent
+    calls.clear()
+    await c.apply(PAUSE, PARAMS, lambda: True)
+    assert not calls  # settled: a renewal writes nothing
+    c._power_sent.add("discharge_limit")
+    for _ in range(10):
+        try:
+            await c.apply(PAUSE, PARAMS, lambda: True)
+            break
+        except PendingCommandError:
+            continue
+    zero = ("number", "set_value", {"entity_id": CONTROLS["discharge_limit"], "value": 0.0})
+    assert calls.count(zero) == 1 and not c._power_sent
+
+
 async def test_new_controller_confirms_grid_off_freshly(hass):
     """#286 review R3: after a reload an 'on' of the old controller may be in flight."""
     c, calls, _ = make_controller(hass, grid_surplus=False)
@@ -655,8 +959,7 @@ async def test_off_report_during_dispatch_does_not_confirm(hass):
 
     hass.services.async_register("switch", "turn_off", lost_off)
     hass.services.async_register("homeassistant", "update_entity", lost_off)
-    with pytest.raises(HuaweiControlError):
-        await c._grid_off_fresh(lambda: True)
+    assert await c._restrict((("grid_charge", "off"),), lambda: True)
     assert c._grid_on_sent
 
 
@@ -797,8 +1100,14 @@ async def test_grid_charge_returns_after_pv_surplus_only_phase(hass):
 
 
 async def test_cleanup_attempts_remaining_restrictions(hass):
-    c, calls, _ = make_controller(hass)
+    c, calls, handler = make_controller(hass)
     hass.states.async_set(CONTROLS["charge_limit"], "unavailable")
+
+    async def skips_unavailable(call):  # like Home Assistant's entity services
+        if call.data["entity_id"] != CONTROLS["charge_limit"]:
+            await handler(call)
+
+    hass.services.async_register("number", "set_value", skips_unavailable)
     assert not await c._cleanup()
     assert float(hass.states.get(CONTROLS["discharge_limit"]).state) == 0
     assert any(action == "stop_forcible_charge" for _, action, _ in calls)
@@ -967,8 +1276,6 @@ async def test_force_status_refresh_is_requested_before_retry(hass):
         calls.append((call.domain, call.service, dict(call.data)))
 
     hass.services.async_register("huawei_solar", "stop_forcible_charge", ignored)
-    with pytest.raises(PendingCommandError):
-        await c.apply(AUTO, PARAMS, lambda: True)
     await c.apply(AUTO, PARAMS, lambda: True)
     assert sum(service == "stop_forcible_charge" for _, service, _ in calls) == 1
     assert any(

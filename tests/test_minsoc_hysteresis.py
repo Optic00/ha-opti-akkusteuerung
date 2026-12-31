@@ -109,6 +109,54 @@ def test_limits_changed_above_new_floor_reset_latch(soc, changed_limit):
     assert result.decision_id == "peak_l1"
 
 
+CAP = "binary_sensor.opti_ladedeckel_aktiv"
+HOLD_WINDOW = "binary_sensor.opti_balancing_haltefenster_aktiv"
+
+
+def protect(soc, trigger, cap="off", cap_maximum=95, **overrides):
+    """Discharge protection from the SoC floor or the cell voltage reserve."""
+    states = inputs(soc, **{CAP: cap, "input_number.maxsoc": 95, **overrides})
+    attributes = {CAP: {"maxsoc": cap_maximum}}
+    if trigger == "floor":
+        states["input_number.minsoc"] = 95
+    else:
+        states.update({LATCH: "on"})
+        attributes[LATCH] = {"ausloeser": "zellspannung", "zell_min_v": 3.0, "release_zell_v": 3.2}
+    resources = load_resources()
+    for block in resources["template_blocks"]:
+        for domain in ("sensor", "binary_sensor"):
+            block[domain] = [item for item in block.get(domain, [])
+                             if f"{domain}.{item['unique_id']}" == PREVIEW]
+    resources["statistics"] = {}
+    resources["balancing_automations"] = []
+    result = StrategyEngine(resources).evaluate(states, attributes, NOW)
+    assert result.decision_id == "minimum_soc"
+    assert result.states[PREVIEW] == result.mode
+    assert result.states["sensor.opti_engine_diagnostics"] == "ok"
+    return result
+
+
+@pytest.mark.parametrize("trigger", ["floor", "cell"])
+@pytest.mark.parametrize("soc,cap,cap_maximum,expected", [
+    (95, "off", 95, "Akku Pause"),
+    # No cap hysteresis here: discharging is locked, a held pause would never end.
+    (94.9, "on", 95, "Akku nur Laden"),
+    (94.9, "off", 95, "Akku nur Laden"),
+])
+def test_discharge_protection_does_not_charge_above_max_soc(trigger, soc, cap, cap_maximum, expected):
+    result = protect(soc, trigger, cap, cap_maximum)
+    assert result.mode == expected
+    assert ("Max-SoC sperrt Laden" in result.reason) == (expected == "Akku Pause")
+
+
+@pytest.mark.parametrize("trigger", ["floor", "cell"])
+@pytest.mark.parametrize("balancing", [
+    {"sensor.opti_balancing_watchdog": "pv"}, {HOLD_WINDOW: "on"},
+])
+def test_balancing_may_still_charge_above_max_soc_under_discharge_protection(trigger, balancing):
+    assert protect(95, trigger, "on", **balancing).mode == "Akku nur Laden"
+
+
 def test_held_minsoc_keeps_priority_over_ev_preparation_and_pv_balancing():
     engine = decision_engine()
     run(engine, 9)

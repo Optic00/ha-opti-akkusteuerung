@@ -63,6 +63,17 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   strengere Drosselstufe während des Schreibens bricht ihn deshalb nicht mehr ab
   (Rest aus #282). Bei SMA bleibt es beim Abbruch, weil der Einstieg ein
   Ladefenster schreibt.
+- **Kein Laden über Max-SoC durch Halten oder Entladeschutz.** Der optionale
+  Entladeschutz nach Restwert, das Halten des ehrgeizigen Vorladens und der
+  MinSOC-/Zellspannungs-Schutz setzten „Akku nur Laden“ auch ab `maxsoc`. Der
+  Akku konnte so bei PV-Überschuss über `maxsoc` laden. Jetzt folgt dort eine
+  Pause. Fälliges PV-Balancing und das Balancing-Haltefenster dürfen weiterhin
+  über `maxsoc` laden.
+- **Manuelles Entladen bleibt bei fehlenden EV-Daten gesperrt.** War die
+  Strategie eingeschaltet und ein manueller Entlademodus gewählt, griff die
+  vorsorgliche EV-Entladesperre nicht, wenn Modus, Ladestatus oder Smart Cost
+  eines Ladepunkts ausfielen. Sie gilt jetzt wie dokumentiert und löst sich nach
+  fünf Minuten mit gültigen Daten ohne Schnellladung. Die Automatik ist unverändert.
 - **Winter-Tor lädt an sonnigen Wintertagen nicht mehr bis maxsoc vor (#289).**
   Der lange Nachthorizont im Winter (#257) gilt nur noch bis Sonnentag-Score 2.
   Ab Score 3 gelten auch im Winter die normalen Score-Regeln, dieselbe Grenze

@@ -699,7 +699,9 @@ mindestens 20 Minuten gültige Verbrauchsmesswerte vorliegen. Der Schutz greift
 ausschließlich bei bekannten automatischen Entladeentscheidungen. Ist die spätere
 Grenzenergie mindestens um die eingetragene Marge plus 0,5 ct/kWh
 wertvoller als die aktuell vermiedene Netzenergie nach Entladekosten,
-setzt er `Akku nur Laden`. Zum Lösen gilt eine um 1 ct/kWh versetzte Schwelle.
+setzt er `Akku nur Laden`. Sperrt der Ladedeckel das Laden (SoC ab `maxsoc`, samt
+Hysterese) und wollte die Strategie nur entladen, setzt er stattdessen
+`Akku Pause`. Zum Lösen gilt eine um 1 ct/kWh versetzte Schwelle.
 Damit führen kleine Prognoseänderungen nicht alle 15 Sekunden zu einem
 Moduswechsel. Der Schutz übernimmt keine Mindestlade- oder Entladeleistung und
 startet kein Netzladen. Fehlende, ältere als 90 Sekunden oder nicht mehr zu SoC,

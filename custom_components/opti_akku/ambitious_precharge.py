@@ -602,16 +602,18 @@ def plan(
     }
 
 
-def apply(result: Any, report: Mapping[str, Any], *, eligible: bool, timezone: tzinfo) -> Any:
+def apply(result: Any, report: Mapping[str, Any], *, eligible: bool, timezone: tzinfo,
+          charge_capped: bool = False) -> Any:
     """Replace a low-priority decision by grid charging while the plan is active."""
     if not eligible or report.get("active") is not True:
         return result
     if getattr(result, "decision_id", None) not in OVERRIDABLE_DECISIONS:
         return result
     charge = report.get("action") == "charge"
-    mode = GRID_CHARGE_MODE if charge else HOLD_MODE
-    if getattr(result, "mode", None) == mode and (
-            charge or getattr(result, "decision_id", None) == "minimum_soc"):
+    # A hold must not open charging at or above Max SoC.
+    mode = GRID_CHARGE_MODE if charge else "Akku Pause" if charge_capped else HOLD_MODE
+    if (getattr(result, "decision_id", None) == "minimum_soc" and not charge
+            or charge and getattr(result, "mode", None) == mode):
         # #264: a hold on an unchanged 'nur Laden' still takes over the decision,
         # so the coordinator zeroes the minimum charge power. The MinSOC floor
         # keeps its own charge minimum.

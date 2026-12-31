@@ -18,6 +18,20 @@ DISCHARGING_MODES = frozenset(
     {"Akku Automatisch", "Akku Dynamisch", "Akku nur Entladen", "Akku schnell Entladen"}
 )
 
+CHARGE_BLOCKED_MODES = frozenset({"Akku nur Entladen", "Akku schnell Entladen"})
+CHARGE_CAP = "binary_sensor.opti_ladedeckel_aktiv"
+
+
+def _charge_capped(result: Any, soc: float, maximum: float) -> bool:
+    """Max SoC reached, or its 3-point hysteresis still holds.
+
+    The latch counts only for the current Max SoC, like in the strategy.
+    """
+    if soc >= maximum:
+        return True
+    latched = _number(result.attributes.get(CHARGE_CAP, {}).get("maxsoc"))
+    return result.states.get(CHARGE_CAP) == "on" and _same_number(latched, maximum, 0.001)
+
 
 def _same_number(left: float | None, right: float | None, tolerance: float) -> bool:
     return left is not None and right is not None and abs(left - right) <= tolerance
@@ -331,7 +345,16 @@ def apply_discharge_hold(
         if economical:
             out["hold_status"] = "higher_priority"
         return result, out
-    mode = "Akku nur Laden"
+    # L1/L2 come before the strategy's Max SoC branch and block charging there
+    # with a discharge-only mode. Keep that: holding must not open charging
+    # above Max SoC. "Akku Dynamisch" there means overdue balancing, which may.
+    mode = (
+        "Akku Pause"
+        if result.mode in CHARGE_BLOCKED_MODES
+        and current_maximum is not None
+        and _charge_capped(result, current_soc, current_maximum)
+        else "Akku nur Laden"
+    )
     reason = (
         "Restwert halten "
         f"({current_net:.1f} ct jetzt < {marginal:.1f} ct später, "

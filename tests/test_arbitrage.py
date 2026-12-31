@@ -1,5 +1,6 @@
 """Arbitrage economics remain explicit and observational."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -130,6 +131,40 @@ def test_active_hold_uses_fresh_terminal_value_for_known_discharge_decision():
     assert report["hold_status"] == "holding"
     assert report["hold_controls_battery"] is True
     assert report["hold_current_net_ct_kwh"] == pytest.approx(8.889, abs=0.001)
+
+
+@pytest.mark.parametrize(
+    ("decision_id", "engine_mode", "soc", "latch", "expected"),
+    [
+        # At Max SoC (90 %) L1/L2 block charging; the hold must not reopen it.
+        ("peak_l1", "Akku nur Entladen", 90, None, "Akku Pause"),
+        ("peak_l2", "Akku nur Entladen", 96, None, "Akku Pause"),
+        ("peak_l1", "Akku nur Entladen", 88, 90, "Akku Pause"),
+        # A latch of another Max SoC does not count.
+        ("peak_l1", "Akku nur Entladen", 88, 95, "Akku nur Laden"),
+        ("peak_l1", "Akku nur Entladen", 88, None, "Akku nur Laden"),
+        ("above_target", "Akku nur Entladen", 60, None, "Akku nur Laden"),
+        # Overdue balancing may charge above Max SoC.
+        ("peak_l1", "Akku Dynamisch", 96, 90, "Akku nur Laden"),
+    ],
+)
+def test_active_hold_never_opens_charging_above_max_soc(decision_id, engine_mode, soc, latch, expected):
+    now = datetime(2026, 1, 15, tzinfo=ZoneInfo("UTC"))
+    before = evaluation(decision_id, engine_mode)
+    cap = "binary_sensor.opti_ladedeckel_aktiv"
+    before = replace(
+        before,
+        states={**before.states, "sensor.opti_soc": soc, "input_number.maxsoc": 90,
+                cap: "on" if latch is not None else "off"},
+        attributes={**before.attributes, cap: {"maxsoc": latch}},
+    )
+    fresh = hold_report(now, terminal_value_current_soc=soc, terminal_value_maximum_soc=90)
+    result, report = apply_discharge_hold(
+        before, fresh, {**CONFIG, "hold_enabled": True}, 10, now
+    )
+    assert report["hold_status"] == "holding"
+    assert (result.mode, result.decision_id) == (expected, "arbitrage_hold")
+    assert result.states["sensor.opti_strategie_vorschau"] == expected
 
 
 @pytest.mark.parametrize(

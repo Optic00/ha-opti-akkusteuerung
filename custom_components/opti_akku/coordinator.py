@@ -1679,10 +1679,14 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # live entity limits, so every parameter stays exact there, as for
         # any device without its own signature.
         device_signature = getattr(type(self.device), "command_signature", None)
-        signature = (device_signature(self.device, mode, params)
-                     if callable(device_signature)
-                     and self.entry.data.get("backend", "sma") in ("sma", "sma_modbus")
-                     else (mode, *sorted(params.items())))
+
+        def command_signature() -> tuple:
+            if (callable(device_signature)
+                    and self.entry.data.get("backend", "sma") in ("sma", "sma_modbus")):
+                return device_signature(self.device, mode, params)
+            return (mode, *sorted(params.items()))
+
+        signature = command_signature()
         battery = finite(result.states.get("sensor.opti_battery_power_w"))
         # Judge only the confirmed command for this mode, after the device ramp.
         applied = (self._applied_mode == mode and self._applied_mode_since is not None
@@ -1805,7 +1809,10 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self.device.async_apply(mode, params, current)
                 command_result = "confirmed"
                 self._command_pending = False
-                self._last_signature = signature
+                # The SMA settling cap may end between this decision and the
+                # write. The signature then no longer describes the registers;
+                # forget it, so the next cycle writes and compares afresh.
+                self._last_signature = signature if command_signature() == signature else None
                 self._last_apply = time.monotonic()
                 if self._applied_mode != mode:
                     self._applied_mode, self._applied_mode_since = mode, self._last_apply
@@ -1848,7 +1855,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             result.decision_id == STANDBY_CHARGE_DECISION and mode == "Akku Netzladen"
             and params["charge_power_w"] > 0 and self.write_enabled and not self.shadow_mode
             and self._applied_mode == mode
-            and (self._last_signature == signature if connection["write_ready"] else self._standby_charging))
+            and (command_result == "confirmed" or self._last_signature == signature
+                 if connection["write_ready"] else self._standby_charging))
         if persistent_violation and not renew and not write_failed and self._violation_renewals >= VIOLATION_MAX_RENEWALS:
             self._last_error = f"Sperrverletzung hält trotz {VIOLATION_MAX_RENEWALS} Erneuerungen an"
         result.states["binary_sensor.opti_connection"] = "on" if self._online else "off"

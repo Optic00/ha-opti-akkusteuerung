@@ -27,7 +27,20 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
   Jetzt gilt dieselbe Fensterregel wie in der Strategie. Slots, in denen die
   Strategie wegen des Preisniveaus nicht vorlädt, zählen für die Standby-Reserve
   ebenfalls nicht mehr als geplant. Der Rangschutz ist noch nicht umgestellt.
-
+- **SMA lädt auch, wenn die berechnete Ladeleistung unter der Min. Ladeleistung
+  liegt.** Bisher schloss der SMA-Adapter dann das Ladefenster ganz. Mit einer
+  Min. Ladeleistung über 0 W konnte das Balancing bei hohem Ladestand stehen
+  bleiben, und in „Akku Dynamisch“ war das Laden bei einem Wert über 500 W in
+  den ersten 330 Sekunden gesperrt. Jetzt entfällt in diesem Fall nur die
+  Mindestleistung, die berechnete Leistung bleibt die Obergrenze. Der Standard
+  0 W war nicht betroffen. **Geändertes Verhalten:** Der Hilfetext beschrieb die
+  Sperre bisher ausdrücklich. Wer kleine Ladeleistungen damit unterbunden hat,
+  kann das mit dieser Einstellung nicht mehr.
+- **SMA übernimmt eine neue Ladegrenze auch direkt nach der Einschwingzeit
+  rechtzeitig.** Endete die 330-Sekunden-Begrenzung zwischen Entscheidung und
+  Schreiben, merkte sich Opti Akku den falschen Stand und konnte eine kurz danach
+  gesenkte Grenze bis zu 120 Sekunden verspätet schreiben. Jetzt schreibt der
+  nächste Zyklus in diesem Fall neu.
 - **Huawei schaltet in „nur PV“-Entscheidungen das Netzladen nicht mehr frei (#283).**
   Mit der Option „Netzladen im Eigenverbrauch für zusätzliche AC-Erzeuger
   zulassen“ schaltete die Huawei-Steuerung den Netzladen-Schalter auch dann ein,

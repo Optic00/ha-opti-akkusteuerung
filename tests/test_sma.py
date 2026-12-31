@@ -1309,12 +1309,50 @@ async def test_command_signature_includes_the_active_settling_cap(device):
     assert adapter.command_signature(sma.DYNAMIC, low) != adapter.command_signature(sma.DYNAMIC, high)
     await adapter.async_apply(sma.DYNAMIC, low, lambda: True)
     assert _windows(unit)[:2] == (490, 500)
+    # A floor above the cap is dropped; it must not close the window.
     await adapter.async_apply(sma.DYNAMIC, high, lambda: True)
-    assert _windows(unit)[:2] == (0, 0)
+    assert _windows(unit)[:2] == (0, 500)
     # The end of the settling cap is a new command by itself.
     during = adapter.command_signature(sma.DYNAMIC, low)
     clock.now += sma.SETTLING_SECONDS
     assert adapter.command_signature(sma.DYNAMIC, low) != during
+
+
+@pytest.mark.parametrize("mode", [sma.ONLY_CHARGE, sma.DYNAMIC])
+@pytest.mark.parametrize(
+    "target,floor,expected",
+    [
+        (256, 200, (200, 256)),
+        (256, 256, (0, 256)),
+        (256, 300, (0, 256)),  # balancing taper below the configured minimum
+        (0, 300, (0, 0)),  # no charge power still means a closed window
+    ],
+)
+async def test_minimum_charge_power_never_closes_the_charge_window(
+    device, mode, target, floor, expected
+):
+    adapter, unit, _ = await _probed(device)
+    params = dict(PARAMETERS, charge_power_w=target, min_charge_w=floor)
+    await adapter.async_apply(mode, params, lambda: True)
+    assert _windows(unit)[:2] == expected
+
+
+@pytest.mark.parametrize("mode", [sma.PAUSE, sma.ONLY_DISCHARGE])
+async def test_charge_lock_stays_closed_with_a_minimum_above_the_target(device, mode):
+    adapter, unit, _ = await _probed(device)
+    params = dict(PARAMETERS, charge_power_w=256, min_charge_w=300)
+    await adapter.async_apply(mode, params, lambda: True)
+    assert _windows(unit)[:2] == (0, 0)
+
+
+async def test_minimum_above_the_settling_cap_returns_after_settling(device):
+    adapter, unit, clock = await _probed(device)
+    params = dict(PARAMETERS, charge_power_w=3000, min_charge_w=600)
+    await adapter.async_apply(sma.DYNAMIC, params, lambda: True)
+    assert _windows(unit)[:2] == (0, 500)
+    clock.now += sma.SETTLING_SECONDS
+    await adapter.async_apply(sma.DYNAMIC, params, lambda: True)
+    assert _windows(unit)[:2] == (600, 3000)
 
 
 async def test_equal_signatures_mean_equal_register_structure_during_settling(device):

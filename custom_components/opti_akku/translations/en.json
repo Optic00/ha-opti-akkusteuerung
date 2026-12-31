@@ -287,7 +287,7 @@
         },
         "data_description": {
           "akkusteuerung_ladestaerke_soll": "Fixed charge power for \"fast charge\". At most the maximum charge power.",
-          "akkusteuerung_min_ladestaerke": "SMA only, only in modes with a charge window: lower bound of the charge window. If the calculated charge power is below it, charging stays blocked for that cycle. 0 = no lower bound.",
+          "akkusteuerung_min_ladestaerke": "SMA only, only in modes with a charge window: lower bound of the charge window. If the calculated charge power is below it, the battery charges up to that power without a lower bound. It does not block charging. 0 = no lower bound.",
           "akkusteuerung_entladestaerke_soll": "Fixed discharge power for \"fast discharge\". At most the maximum discharge power.",
           "akkusteuerung_min_entladestaerke": "SMA only, only in modes with a discharge window: lower bound of the discharge window. If the discharge limit is below it, discharging stays blocked for that cycle. 0 = no lower bound.",
           "akkusteuerung_wr_70proz_ueberschuss_grenze": "0 turns this off. If the feed-in without battery charging exceeds this value during the day, the battery charges from the surplus, for example with a 70 % feed-in limit. Releases again 1000 W below. Requires PV surplus charging.",
@@ -975,7 +975,7 @@
         },
         "data_description": {
           "akkusteuerung_ladestaerke_soll": "Fixed charge power for \"fast charge\". At most the maximum charge power.",
-          "akkusteuerung_min_ladestaerke": "SMA only, only in modes with a charge window: lower bound of the charge window. If the calculated charge power is below it, charging stays blocked for that cycle. 0 = no lower bound.",
+          "akkusteuerung_min_ladestaerke": "SMA only, only in modes with a charge window: lower bound of the charge window. If the calculated charge power is below it, the battery charges up to that power without a lower bound. It does not block charging. 0 = no lower bound.",
           "akkusteuerung_entladestaerke_soll": "Fixed discharge power for \"fast discharge\". At most the maximum discharge power.",
           "akkusteuerung_min_entladestaerke": "SMA only, only in modes with a discharge window: lower bound of the discharge window. If the discharge limit is below it, discharging stays blocked for that cycle. 0 = no lower bound.",
           "akkusteuerung_wr_70proz_ueberschuss_grenze": "0 turns this off. If the feed-in without battery charging exceeds this value during the day, the battery charges from the surplus, for example with a 70 % feed-in limit. Releases again 1000 W below. Requires PV surplus charging.",

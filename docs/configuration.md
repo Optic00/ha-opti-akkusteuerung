@@ -123,8 +123,10 @@ Kleine Leistungen und Sonderfälle:
 - Es gibt keine Mindestleistung. 0 W sperrt das Laden ab diesem Ladestand, auch
   beim Netzladen.
 - Liegt die **Min. Ladeleistung** über der Kurvenleistung, senkt Opti Akku sie
-  auf die Kurvenleistung. Sonst schlösse der SMA-Adapter das Ladefenster ganz,
-  weil er ein Ladefenster unter der Mindestleistung als gesperrt schreibt.
+  auf die Kurvenleistung. Der SMA-Adapter macht das bei jeder kleineren
+  Ladeleistung so, etwa beim Balancing, bei Kälte oder während der
+  Einschwingbegrenzung: Er lädt dann ohne Mindestleistung bis zu dieser Leistung,
+  statt das Ladefenster zu schließen. Nur 0 W sperrt das Laden.
 - Werte gehen in ganzen Watt an den Wechselrichter. Der SMA-Adapter schneidet
   Nachkommastellen ab, der Huawei-Pfad rundet auf die Schrittweite der Entität
   ab. Beides kann die Grenze nur unterschreiten.

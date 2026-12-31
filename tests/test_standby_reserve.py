@@ -1,7 +1,7 @@
 """Standby reserve before a planned grid charge (issue #222)."""
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -9,6 +9,7 @@ import pytest
 from custom_components.opti_akku.alerts import SMA_STANDBY_STATUS_CODES
 from custom_components.opti_akku.battery_model import BatteryModel
 from custom_components.opti_akku.engine import Evaluation
+from custom_components.opti_akku.fixed_prices import fixed_price_plan
 from custom_components.opti_akku.standby_reserve import (
     STANDBY_CHARGE_DECISION,
     STANDBY_RESERVE_DECISION,
@@ -141,6 +142,30 @@ def test_slots_blocked_by_the_price_level_are_not_planned(hour):
     assert result["status"] == "none"
 
 
+@pytest.mark.parametrize(("cheap_end", "evening"), [
+    ("23:00", datetime(2026, 10, 23, 23, 5, tzinfo=TZ)),
+    ("22:45", datetime(2026, 3, 27, 23, 5, tzinfo=TZ)),
+])
+@pytest.mark.parametrize("known", [True, False])
+async def test_fixed_tariff_plan_does_not_flip_at_midnight_before_a_clock_change(hass, cheap_end, evening, known):
+    """#291 review: a fixed tariff knows the 25 or 23 hour day right after midnight."""
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    tariff = [{"start": a, "end": b, "price": p} for a, b, p in (
+        (cheap_end, "03:00", 45.0), ("03:00", "08:00", 22.0), ("08:00", "11:00", 45.0), ("11:00", cheap_end, 8.0))]
+
+    def status(at, tomorrow_prices):
+        return window(now=at.astimezone(UTC), price_series=fixed_price_plan(tariff, at)[1],
+                      horizon_end=(evening + timedelta(hours=12)).isoformat(),
+                      sunrise=(evening + timedelta(hours=8)).isoformat(),
+                      tomorrow_prices=tomorrow_prices)["status"]
+
+    midnight = evening.replace(hour=0, minute=0) + timedelta(days=1)
+    series = fixed_price_plan(tariff, midnight)[1]
+    prices = [*series["today"], *series["tomorrow"]] if known else None
+    same = status(evening, prices) == status(midnight + timedelta(minutes=5), None)
+    assert same is known
+
+
 PLANNED = {"status": "planned", "at": local(15, 2, 0).isoformat(), "kind": "grid_precharge"}
 
 
@@ -255,6 +280,13 @@ def test_maintenance_charge_waits_for_peaks_and_ev_until_almost_empty(extra, mod
     assert run(1)[0].decision_id == STANDBY_CHARGE_DECISION
     # A started charge ends within minutes and is not interrupted.
     assert run(2, charging=True)[0].decision_id == STANDBY_CHARGE_DECISION
+
+
+def test_no_waiting_status_when_the_charge_could_not_start_anyway():
+    source = with_states(evaluation("Akku nur Laden", soc=10, minsoc=10, maxsoc=10, decision_id="minimum_soc"),
+                         sensor__opti_price_level="EXPENSIVE")
+    held, report, _latched = apply(source, reserve=12)
+    assert held is source and report["status"] == "not_discharging"
 
 
 def test_missing_current_price_still_charges_when_almost_empty():

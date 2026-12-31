@@ -7333,6 +7333,17 @@ async def test_standby_charge_band_follows_the_command_in_effect(coordinator, ha
         assert coordinator._standby_charging is charging
 
 
+async def test_standby_reserve_passes_the_fixed_tariff_known_from_midnight(coordinator, hass):
+    now = dt_util.utcnow()
+    assert coordinator._fixed_tariff_prices_from_midnight(now) is None
+    hass.config_entries.async_update_entry(coordinator.entry, options={
+        **coordinator.entry.options, "price_provider": "fixed_windows",
+        "price_windows": [{"start": "00:00", "end": "06:00", "price": 20.0},
+                          {"start": "06:00", "end": "00:00", "price": 30.0}]})
+    prices = coordinator._fixed_tariff_prices_from_midnight(now)
+    assert set(prices) == {20.0, 30.0} and prices.count(20.0) >= 11
+
+
 async def test_standby_charge_ignores_a_pv_peak_release(coordinator, hass):
     """#291 review: the released PV charge power must not be drawn from the grid."""
     from custom_components.opti_akku.engine import Evaluation

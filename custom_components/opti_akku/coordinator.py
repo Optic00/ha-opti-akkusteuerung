@@ -44,6 +44,7 @@ from .charge_curve import HYSTERESIS_POINTS, ChargeCurveError, active_points, cu
 from .command_evidence import build_command_evidence
 from .device import PV_SURPLUS_ONLY, PendingCommandError, DeviceAdapter, StaleCommandError
 from .engine import Evaluation
+from .fixed_prices import fixed_price_plan
 from .const import (
     CYCLE_FAILURE_CLEAR_SECONDS,
     CYCLE_FAILURE_GRACE_SECONDS,
@@ -2464,6 +2465,14 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return changed, {**report, "quantile": cfg["quantile"], "min_gain_ct": cfg["min_gain_ct"],
                          "controls_battery": controls}
 
+    def _fixed_tariff_prices_from_midnight(self, now) -> list[float] | None:
+        """All prices of a fixed tariff known tomorrow; other providers know only that day."""
+        if self.entry.options.get("price_provider") != "fixed_windows":
+            return None
+        tomorrow = dt_util.start_of_local_day(dt_util.as_local(now)) + timedelta(days=1)
+        _current, series, _period = fixed_price_plan(self.entry.options.get("price_windows"), tomorrow)
+        return [*series["today"], *series["tomorrow"]]
+
     def _apply_standby_reserve(self, result, now, ambitious=None):
         """Keep an SMA STP SE awake until a grid charge planned tonight (#222)."""
         try:
@@ -2483,6 +2492,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 battery_model=self._battery_model,
                 load_hours=(result.attributes.get("sensor.opti_peak_load_profile") or {}).get("hours"),
                 fallback_load_kw=settings.get("input_number.opti_peak_verbrauch_kw"),
+                tomorrow_prices=self._fixed_tariff_prices_from_midnight(now),
             )
             if ambitious:
                 window = ambitious_precharge.standby_window(ambitious, window)

@@ -35,7 +35,7 @@ only the generic connection alert.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, tzinfo
 from typing import Any
@@ -89,6 +89,7 @@ def next_grid_charge(
     battery_model: BatteryModel,
     load_hours: Any = None,
     fallback_load_kw: Any = None,
+    tomorrow_prices: Sequence[float] | None = None,
 ) -> dict[str, Any]:
     """First possible grid charge window before ``sunrise``; never raises.
 
@@ -96,6 +97,7 @@ def next_grid_charge(
     branches of decisions.yaml slot by slot. Future SoC and forecast score are
     unknown, so a possible window counts: near the reserve the SoC condition
     holds anyway, and a wrong guess only keeps a few percent in the battery.
+    ``tomorrow_prices``: all prices known from midnight on, for a fixed tariff.
     """
     if not grid_charging:
         return {"status": "grid_charging_off"}
@@ -114,7 +116,8 @@ def next_grid_charge(
     # branch of decisions.yaml), only on its charging window (#287).
     below_feed_in = _below_feed_in(
         periods, current, end, rising, timezone, feed_in=feed_in, spread=spread,
-        surcharge=surcharge if surcharge is not None else FALLBACK_SURCHARGE_CT, model=battery_model)
+        surcharge=surcharge if surcharge is not None else FALLBACK_SURCHARGE_CT, model=battery_model,
+        tomorrow_prices=tomorrow_prices)
     if below_feed_in is not None:
         return {"status": "planned", "at": periods[below_feed_in][0].isoformat(),
                 "kind": "grid_below_feed_in", "sunrise": rising.isoformat()}
@@ -132,7 +135,7 @@ def next_grid_charge(
     refill = _refill(
         periods, peaks, current, end, timezone, grid=True, spread=spread,
         # The feed-in branch is decided above; only precharging is left.
-        feed_in=float("-inf"), as_of_slot=True,
+        feed_in=float("-inf"), as_of_slot=True, tomorrow_prices=tomorrow_prices,
         maxsoc=value if (value := _number(maxsoc)) is not None else 95,
         surcharge=surcharge, charging=False, model=battery_model, load_hours=load_hours,
         fallback_load_kw=value if (value := _number(fallback_load_kw)) is not None and value > 0 else 0.8,
@@ -197,14 +200,15 @@ def apply_standby_reserve(
     target = min(reserve + RELEASE_BAND, 95.0 if maxsoc is None else maxsoc)
     # Waiting only delays the start; a running charge ends within minutes.
     decision = getattr(result, "decision_id", None)
-    waiting = (not charging and decision in CHARGE_OVER_DECISIONS and soc > CRITICAL_SOC
+    # The peak rank check holds L1 with a pause at night; any other pause stays.
+    replaceable = decision in CHARGE_OVER_DECISIONS and (
+        mode == HOLD_MODE or mode in DISCHARGING_MODES
+        or (mode == "Akku Pause" and decision == PEAK_RANK_HOLD_DECISION))
+    due = replaceable and soc < (target if charging else min(reserve, target))
+    waiting = (due and not charging and soc > CRITICAL_SOC
                and (states.get("sensor.opti_price_level") not in CHARGE_LEVELS
                     or states.get("binary_sensor.opti_ev_schnellladung") == "on"))
-    # The peak rank check holds L1 with a pause at night; any other pause stays.
-    replaceable = (mode == HOLD_MODE or mode in DISCHARGING_MODES
-                   or (mode == "Akku Pause" and decision == PEAK_RANK_HOLD_DECISION))
-    if (soc < (target if charging else min(reserve, target)) and not waiting
-            and decision in CHARGE_OVER_DECISIONS and replaceable):
+    if due and not waiting:
         reason = f"Standby-Reserve: Erhaltungsladung bis {target:g} % (Netzladen ab {when} geplant)"
         return (_replace_mode(result, GRID_CHARGE_MODE, reason, STANDBY_CHARGE_DECISION),
                 {**report, "status": "charging", "target_soc": target, "controls_battery": True}, True)
@@ -220,7 +224,7 @@ def apply_standby_reserve(
     if mode not in DISCHARGING_MODES:
         # Already not discharging (MinSOC, Pause, grid charging): keep the
         # latch so a later discharge decision inside the band stays blocked.
-        status = "charge_waiting" if waiting and soc < reserve and mode != GRID_CHARGE_MODE else "not_discharging"
+        status = "charge_waiting" if waiting else "not_discharging"
         return result, {**report, "status": status}, True
     reason = f"Standby-Reserve ({reserve:g} %, Netzladen ab {when} geplant)"
     held = _replace_mode(result, HOLD_MODE, reason, STANDBY_RESERVE_DECISION)

@@ -235,18 +235,24 @@ def _window_minimum(slots: Sequence[Slot], view: Sequence[int], index: int, own_
     return round(min(before_peak), 2) if before_peak else None
 
 
-def _prices_as_of_slot(slots: Sequence[Slot], index: int, timezone: tzinfo) -> list[float]:
+def _prices_as_of_slot(slots: Sequence[Slot], index: int, timezone: tzinfo,
+                       tomorrow_prices: Sequence[float] | None = None) -> list[float]:
     """Prices the template will know in that slot.
 
     After midnight the price series starts with that slot's day, so today's
-    prices do not count for the percentiles of a slot of tomorrow.
+    prices do not count for the percentiles of a slot of tomorrow. A fixed
+    tariff then knows the day after as well: ``tomorrow_prices`` holds all
+    prices of its series as of tomorrow.
     """
     day = slots[index][0].astimezone(timezone).date()
+    if tomorrow_prices is not None and day > slots[0][0].astimezone(timezone).date():
+        return list(tomorrow_prices)
     return [slot[2] for slot in slots if slot[0].astimezone(timezone).date() >= day]
 
 
 def _below_feed_in(slots: Sequence[Slot], first: int, end: datetime, before: datetime, timezone: tzinfo, *,
-                   feed_in: float, spread: float, surcharge: float, model: BatteryModel) -> int | None:
+                   feed_in: float, spread: float, surcharge: float, model: BatteryModel,
+                   tomorrow_prices: Sequence[float] | None = None) -> int | None:
     """First slot starting before ``before`` in which decisions.yaml charges below the feed-in tariff.
 
     That branch needs no peak ahead, but it waits for the charging window: the
@@ -262,7 +268,7 @@ def _below_feed_in(slots: Sequence[Slot], first: int, end: datetime, before: dat
         view = [i for i in range(len(slots)) if hour <= slots[i][0] < end]
         minimum = None
         if view:
-            prices = _prices_as_of_slot(slots, index, timezone)
+            prices = _prices_as_of_slot(slots, index, timezone, tomorrow_prices)
             own_peaks, _percentile_peaks = _peaks_from_own_slot(
                 slots, view, index, prices=prices, surcharge=surcharge, spread=spread, model=model)
             minimum = _window_minimum(slots, view, index, own_peaks, spread=spread, model=model)
@@ -275,7 +281,8 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
             grid: bool, spread: float, feed_in: float, maxsoc: float,
             surcharge: float, charging: bool, model: BatteryModel,
             load_hours: Any = None, fallback_load_kw: float = 0.8,
-            as_of_slot: bool = False) -> tuple[int, str] | None:
+            as_of_slot: bool = False,
+            tomorrow_prices: Sequence[float] | None = None) -> tuple[int, str] | None:
     """Erstes mögliches Netzladefenster, kein belastbarer Refill.
 
     Mirrors the grid branches of decisions.yaml as seen from that slot. Like
@@ -298,7 +305,7 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
         if not as_of_slot and not any(index <= i < limit for i in peaks):
             break
         price = slots[index][2]
-        prices = _prices_as_of_slot(slots, index, timezone) if as_of_slot else all_prices
+        prices = _prices_as_of_slot(slots, index, timezone, tomorrow_prices) if as_of_slot else all_prices
         if as_of_slot and _peak_percentile(sorted(prices), price) >= PEAK_PERCENTILE:
             continue  # EXPENSIVE or VERY_EXPENSIVE: the strategy does not precharge.
         hour = _hour_start(slots[index][0], timezone)

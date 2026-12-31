@@ -8,6 +8,24 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ## [Unreleased]
 
+## [2026.12-beta3] - 2026-12-31
+
+Fehlerkorrekturen nach dem Feature-Freeze. Die Korrekturen für SMA (#294) und
+Huawei (#283, #292) sind nur automatisiert getestet, nicht an echter Hardware.
+
+### Geändert
+
+- **SMA: Verhalten unterhalb der Min. Ladeleistung (#294).** Liegt die
+  berechnete Ladeleistung unter der eingestellten Min. Ladeleistung, lädt Opti
+  jetzt trotzdem, statt den Akku stehen zu lassen. Der Hilfetext beschrieb bisher
+  das alte Verhalten. Details unter „Behoben“.
+
+### Bekannte Einschränkungen
+
+- **Huawei:** Ein unbestätigter Wechsel in den Modus Time-of-Use wird nicht
+  nachverfolgt. Ein manueller Moduswechsel am Wechselrichter kann mit einer
+  gerade laufenden Anpassung der Leistungsgrenze kollidieren.
+
 ### Behoben
 
 - **SMA lädt auch, wenn die berechnete Ladeleistung unter der Min. Ladeleistung
@@ -1009,7 +1027,8 @@ Alle Korrekturen aus [#196](https://github.com/Optic00/ha-opti-akkusteuerung/pul
 - Frühere YAML-Lösung bleibt im Legacy-Archiv erhalten. Bestehende
   Integrationseinträge bei der Migration beibehalten.
 
-[Unreleased]: https://github.com/Optic00/ha-opti-akkusteuerung/compare/2026.12-beta2...HEAD
+[Unreleased]: https://github.com/Optic00/ha-opti-akkusteuerung/compare/2026.12-beta3...HEAD
+[2026.12-beta3]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.12-beta3
 [2026.12-beta2]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.12-beta2
 [2026.12-beta1]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.12-beta1
 [2026.11-beta11]: https://github.com/Optic00/ha-opti-akkusteuerung/releases/tag/2026.11-beta11

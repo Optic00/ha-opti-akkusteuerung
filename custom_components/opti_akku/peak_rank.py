@@ -28,7 +28,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime, tzinfo
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from math import isfinite
 from typing import Any
 
@@ -210,10 +210,84 @@ def _peaks_from_own_slot(slots: Sequence[Slot], view: Sequence[int], index: int,
     return peaks, percentile
 
 
+def _window_minimum(slots: Sequence[Slot], view: Sequence[int], index: int, own_peaks: set[int], *,
+                    spread: float, model: BatteryModel) -> float | None:
+    """Lowest price of the charging window seen from ``index`` (``min_preis_vor_peak_ct``).
+
+    Only remaining non-peak slots before the next peak that pays off against
+    the low before it (issue #276). ``None``: no window, as in the template.
+    """
+    before_peak: list[float] = []
+    forward: float | None = None
+    for i in view:
+        # Expired slots still count for the peak average, not the price window.
+        if slots[i][1] <= slots[index][0]:
+            continue
+        if i in own_peaks:
+            # Issue #276, as the template: only a peak that pays off
+            # against the low reachable before it ends the window.
+            if (not model.economics_valid or forward is None
+                    or slots[i][2] >= _economic_floor(forward, spread, model)):
+                break
+        else:
+            before_peak.append(slots[i][2])
+        forward = slots[i][2] if forward is None else min(forward, slots[i][2])
+    return round(min(before_peak), 2) if before_peak else None
+
+
+def _as_of_slot(slots: Sequence[Slot], index: int, end: datetime, timezone: tzinfo,
+                horizon: timedelta | None) -> tuple[list[float], list[int], datetime]:
+    """Prices, window and horizon end the template will have in that slot.
+
+    The template knows the prices of that slot's day and the day after. So
+    today's prices do not count for a slot of tomorrow, and the third day of a
+    fixed tariff counts only from tomorrow on. ``horizon``: length of a horizon
+    that moves on with the time; ``None`` for a fixed ``end``.
+    """
+    start = slots[index][0]
+    if horizon is not None:
+        # The strategy runs just after the slot starts, so the slot that
+        # begins exactly at the horizon counts.
+        end = max(end, start + horizon + timedelta(seconds=1))
+    day = start.astimezone(timezone).date()
+    known_from = datetime.combine(day, time.min, tzinfo=timezone).astimezone(UTC)
+    known_to = datetime.combine(day + timedelta(days=2), time.min, tzinfo=timezone).astimezone(UTC)
+    hour = _hour_start(start, timezone)
+    prices = [slot[2] for slot in slots if known_from <= slot[0] < known_to]
+    return prices, [i for i, slot in enumerate(slots) if hour <= slot[0] < min(end, known_to)], end
+
+
+def _below_feed_in(slots: Sequence[Slot], first: int, end: datetime, before: datetime, timezone: tzinfo, *,
+                   feed_in: float, spread: float, surcharge: float, model: BatteryModel,
+                   horizon: timedelta | None = None) -> int | None:
+    """First slot starting before ``before`` in which decisions.yaml charges below the feed-in tariff.
+
+    That branch needs no peak ahead, but it waits for the charging window: the
+    price may exceed the lowest one before the next worthwhile peak by the
+    entry band only (issue #287).
+    """
+    for index in range(first, len(slots)):
+        if slots[index][0] >= before:
+            return None
+        if slots[index][2] >= feed_in:
+            continue
+        prices, view, _end = _as_of_slot(slots, index, end, timezone, horizon)
+        minimum = None
+        if view:
+            own_peaks, _percentile_peaks = _peaks_from_own_slot(
+                slots, view, index, prices=prices, surcharge=surcharge, spread=spread, model=model)
+            minimum = _window_minimum(slots, view, index, own_peaks, spread=spread, model=model)
+        if minimum is None or slots[index][2] <= minimum + WINDOW_BAND_CT:
+            return index
+    return None
+
+
 def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, timezone: tzinfo, *,
             grid: bool, spread: float, feed_in: float, maxsoc: float,
             surcharge: float, charging: bool, model: BatteryModel,
-            load_hours: Any = None, fallback_load_kw: float = 0.8) -> tuple[int, str] | None:
+            load_hours: Any = None, fallback_load_kw: float = 0.8,
+            as_of_slot: bool = False,
+            horizon: timedelta | None = None) -> tuple[int, str] | None:
     """Erstes mögliches Netzladefenster, kein belastbarer Refill.
 
     Mirrors the grid branches of decisions.yaml as seen from that slot. Like
@@ -223,37 +297,32 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
     that pays off against the low before it (issue #276), with the lowest
     price plus the entry or hold band. A charge
     after the last peak protects nothing and does not count.
+
+    ``as_of_slot`` (standby reserve, #291) judges each slot with the prices
+    and the ``horizon`` known then, ignores ``peaks`` and applies the price level block of the precharge branch
+    (``vorlade_sperre``). The peak rank check does neither yet (#287).
     """
     if not grid:
         return None
     limit = next((i for i in range(first, len(slots)) if slots[i][0] >= end), len(slots))
     all_prices = [slot[2] for slot in slots]
     for index in range(first, limit):
-        if not any(index <= i < limit for i in peaks):
+        if not as_of_slot and not any(index <= i < limit for i in peaks):
             break
         price = slots[index][2]
-        hour = _hour_start(slots[index][0], timezone)
-        view = [i for i in range(limit) if slots[i][0] >= hour]
+        if as_of_slot:
+            prices, view, view_end = _as_of_slot(slots, index, end, timezone, horizon)
+            if _peak_percentile(sorted(prices), price) >= PEAK_PERCENTILE:
+                continue  # EXPENSIVE or VERY_EXPENSIVE: the strategy does not precharge.
+        else:
+            hour = _hour_start(slots[index][0], timezone)
+            prices, view_end = all_prices, end
+            view = [i for i in range(limit) if slots[i][0] >= hour]
         # Window, peak-slot block and peak averages as the template sees them
         # in that slot: classified from its own full hour, not from now (#276).
         own_peaks, own_percentile = _peaks_from_own_slot(
-            slots, view, index, prices=all_prices, surcharge=surcharge, spread=spread, model=model)
+            slots, view, index, prices=prices, surcharge=surcharge, spread=spread, model=model)
         future_peaks = {i for i in view if i in own_peaks}
-        before_peak: list[float] = []
-        forward: float | None = None
-        for i in view:
-            # Expired slots still count for the peak average, not the price window.
-            if slots[i][1] <= slots[index][0]:
-                continue
-            if i in own_peaks:
-                # Issue #276, as the template: only a peak that pays off
-                # against the low reachable before it ends the window.
-                if (not model.economics_valid or forward is None
-                        or slots[i][2] >= _economic_floor(forward, spread, model)):
-                    break
-            else:
-                before_peak.append(slots[i][2])
-            forward = slots[i][2] if forward is None else min(forward, slots[i][2])
         # Spread average over percentile peaks, as the template; economic
         # peaks only when there is none (issue #231).
         spread_peaks = [i for i in view if i in future_peaks and i in own_percentile]
@@ -265,13 +334,13 @@ def _refill(slots: Sequence[Slot], peaks: set[int], first: int, end: datetime, t
         for i in view:
             if i not in future_peaks:
                 continue
-            seconds = (min(slots[i][1], end) - max(slots[i][0], slots[index][0])).total_seconds()
+            seconds = (min(slots[i][1], view_end) - max(slots[i][0], slots[index][0])).total_seconds()
             if seconds > 0:
                 weights.append((slots[i][2], _load_kw(load_hours, slots[i][0], fallback_load_kw) * seconds))
         total = sum(w for _p, w in weights)
         future_average = round(sum(p * w for p, w in weights) / total, 2) if total > 0 else None
         kind = _grid_charge_possible(
-            price=price, minimum=round(min(before_peak), 2) if before_peak else None,
+            price=price, minimum=_window_minimum(slots, view, index, own_peaks, spread=spread, model=model),
             average=round(sum(ahead) / len(ahead), 2) if ahead else None,
             spread=spread, feed_in=feed_in, maxsoc=maxsoc,
             # Heutige Messwerte belegen weder SoC noch Reserve/Score dieses Slots.

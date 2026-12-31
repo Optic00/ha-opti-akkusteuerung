@@ -7231,6 +7231,166 @@ async def test_standby_reserve_without_plan_or_with_zero_setting_keeps_strategy(
     assert data["standby_reserve"]["status"] == "disabled"
 
 
+async def test_standby_reserve_recharges_a_drained_battery_despite_minsoc(coordinator, hass):
+    """#291: below the reserve a short grid charge keeps the inverter awake."""
+    from custom_components.opti_akku.engine import Evaluation
+
+    set_peak_rank_control(coordinator, hass, enabled=False)
+    coordinator.settings["input_number.minsoc"] = 10
+
+    def drained(soc, power=3000):
+        base = standby_evaluation("Akku nur Laden", soc=soc)
+        return Evaluation({**base.states, "input_number.minsoc": 10, "sensor.opti_price_level": "NORMAL",
+                           "sensor.opti_charge_power_w": power}, {}, "Akku nur Laden",
+                          "MinSOC-Schutz", {}, decision_id="minimum_soc")
+
+    # Without a confirmed command the band above the reserve does not apply (#291 review).
+    coordinator.write_enabled = False
+    await run_standby_cycle(coordinator, drained(2))
+    assert coordinator._standby_charging is False
+    coordinator.write_enabled = True
+    data = await run_standby_cycle(coordinator, drained(4))
+    assert data["mode"] == "Akku nur Laden"
+
+    for soc in (2, 4):  # Starts below the reserve and continues above it.
+        data = await run_standby_cycle(coordinator, drained(soc))
+        assert coordinator.device.async_apply.await_args.args[0] == data["mode"] == "Akku Netzladen"
+        assert data["decision_id"] == "standby_charge"
+        assert data["standby_reserve"]["status"] == "charging"
+        assert data["standby_reserve"]["controls_battery"] is True
+        assert data["engine_base_mode"] == "Akku nur Laden"
+    # The strategy's grid charge hysteresis must not see the maintenance charge.
+    coordinator.data = data
+    evaluated = drained(5)
+    with (
+        patch.object(coordinator.engine, "evaluate", return_value=evaluated) as evaluate,
+        patch("custom_components.opti_akku.coordinator.next_grid_charge", return_value=dict(STANDBY_PLAN)),
+    ):
+        data = await coordinator._async_update_data()
+    assert evaluate.call_args.args[0]["input_select.akkusteuerung_modus"] == "Akku nur Laden"
+    assert (data["mode"], data["decision_id"]) == ("Akku nur Laden", "minimum_soc")
+    assert coordinator._standby_charging is False
+    # A jump past the target ends the charge as well; a protective decision too.
+    data = await run_standby_cycle(coordinator, drained(2))
+    assert coordinator._standby_charging is True
+    data = await run_standby_cycle(coordinator, drained(9))
+    assert data["mode"] == "Akku nur Laden"
+    await run_standby_cycle(coordinator, drained(2))
+    lock = drained(4)
+    lock = Evaluation(lock.states, {}, "Akku nur Laden", "Balancing", {}, decision_id="balancing_hold")
+    data = await run_standby_cycle(coordinator, lock)
+    assert data["decision_id"] == "balancing_hold" and coordinator._standby_charging is False
+
+
+async def test_standby_charge_band_follows_the_command_in_effect(coordinator, hass):
+    """#291 review: write stop, 0 W, a failed write and an unchanged command."""
+    from custom_components.opti_akku.engine import Evaluation
+
+    set_peak_rank_control(coordinator, hass, enabled=False)
+    coordinator.settings["input_number.minsoc"] = 10
+
+    def drained(soc, power=3000):
+        base = standby_evaluation("Akku nur Laden", soc=soc)
+        return Evaluation({**base.states, "input_number.minsoc": 10, "sensor.opti_price_level": "NORMAL",
+                           "sensor.opti_charge_power_w": power}, {}, "Akku nur Laden",
+                          "MinSOC-Schutz", {}, decision_id="minimum_soc")
+
+    await run_standby_cycle(coordinator, drained(2))
+    assert coordinator._standby_charging is True
+    # Writing stopped and resumed: the command is no longer in effect.
+    coordinator.write_enabled = False
+    await run_standby_cycle(coordinator, drained(2))
+    assert coordinator._standby_charging is False
+    coordinator.write_enabled = True
+    # A confirmed command of 0 W charges nothing.
+    await run_standby_cycle(coordinator, drained(2, power=0))
+    assert coordinator._standby_charging is False
+    # A failed write ends it.
+    await run_standby_cycle(coordinator, drained(2))
+    assert coordinator._standby_charging is True
+    coordinator.device.async_apply.side_effect = RuntimeError
+    await run_standby_cycle(coordinator, drained(2))
+    assert coordinator._standby_charging is False
+    coordinator.device.async_apply.side_effect = None
+    # Confirmed earlier and unchanged: nothing is written, the charge still counts.
+    await run_standby_cycle(coordinator, drained(2))
+    coordinator._standby_charging = False
+    coordinator.device.async_apply.reset_mock()
+    with (
+        patch.object(coordinator.engine, "evaluate", return_value=drained(2)),
+        patch("custom_components.opti_akku.coordinator.next_grid_charge", return_value=dict(STANDBY_PLAN)),
+    ):
+        await coordinator._async_update_data()
+    coordinator.device.async_apply.assert_not_awaited()
+    assert coordinator._standby_charging is True
+    # Briefly not ready: nothing is written, so the last verdict stays either way.
+    not_ready = {"status": "not_ready", "write_ready": False, "elapsed_seconds": 0.0, "good_reads": 0}
+    for charging in (True, False):
+        coordinator._standby_charging = charging
+        coordinator._applied_mode = "Akku Netzladen"
+        with patch.object(coordinator._recovery, "update", return_value=dict(not_ready)):
+            await run_standby_cycle(coordinator, drained(2, power=2500 if charging else 3000))
+        assert coordinator._standby_charging is charging
+
+
+async def test_standby_reserve_passes_the_fixed_tariff_known_from_midnight(coordinator, hass):
+    from types import SimpleNamespace
+
+    now = dt_util.utcnow()
+    series = {"today": [1.0] * 24, "tomorrow": [2.0] * 24}
+    result = SimpleNamespace(attributes={"sensor.opti_price_series": series})
+    assert coordinator._standby_price_series(result, now) is series
+    hass.config_entries.async_update_entry(coordinator.entry, options={
+        **coordinator.entry.options, "price_provider": "fixed_windows",
+        "price_windows": [{"start": "00:00", "end": "06:00", "price": 20.0},
+                          {"start": "06:00", "end": "00:00", "price": 30.0}]})
+    extended = coordinator._standby_price_series(result, now)
+    assert {key: extended[key] for key in series} == series
+    assert set(extended["day_after_tomorrow"]) == {20.0, 30.0}
+
+
+async def test_standby_charge_ignores_a_pv_peak_release(coordinator, hass):
+    """#291 review: the released PV charge power must not be drawn from the grid."""
+    from custom_components.opti_akku.engine import Evaluation
+
+    set_peak_rank_control(coordinator, hass, enabled=False)
+    coordinator.settings["input_number.akkusteuerung_max_ladestaerke"] = 5000
+    base = standby_evaluation("Akku nur Laden", soc=2)
+    released = Evaluation({**base.states, "sensor.opti_price_level": "NORMAL", "input_number.minsoc": 10, "sensor.opti_battery_capacity_kwh": 10,
+                           "sensor.opti_battery_temp": 20, "sensor.opti_forecast_score": 1,
+                           "sensor.opti_charge_power_w": 5000}, {}, "Akku nur Laden",
+                          "MinSOC-Schutz", {}, decision_id="minimum_soc")
+    await run_standby_cycle(coordinator, released)
+    command, params = coordinator.device.async_apply.await_args.args[:2]
+    assert command == "Akku Netzladen" and params["charge_power_w"] == 4000
+
+
+async def test_price_change_during_the_write_supersedes_a_standby_charge(coordinator, hass, entry):
+    """#291 review: the maintenance charge waits by price level, so a new price needs a new decision."""
+    from dataclasses import replace
+
+    set_peak_rank_control(coordinator, hass, enabled=False)
+    hass.config_entries.async_update_entry(entry, options={
+        **entry.options, "price_unit": "EUR/kWh", "sources": {**entry.options.get("sources", {}), "price_current": "sensor.price"}})
+    unit = {"unit_of_measurement": "EUR/kWh"}
+    hass.states.async_set("sensor.price", "0.20", unit)
+    source = standby_evaluation(soc=2)
+    source = replace(source, states={**source.states, "sensor.opti_price_level": "NORMAL",
+                                     "sensor.opti_price_current_ct_kwh": "20", "sensor.opti_charge_power_w": 3000})
+    observed = []
+
+    async def apply(mode, params, current):
+        observed.append((mode, current()))
+        hass.states.async_set("sensor.price", "0.45", unit)
+        await asyncio.sleep(0)
+        observed.append((mode, current()))
+
+    coordinator.device.async_apply.side_effect = apply
+    await run_standby_cycle(coordinator, source)
+    coordinator.device.async_apply.side_effect = None
+    assert observed == [("Akku Netzladen", True), ("Akku Netzladen", False)]
+
+
 async def test_standby_reserve_failure_keeps_the_strategy_decision(coordinator, hass):
     set_peak_rank_control(coordinator, hass, enabled=False)
     coordinator.settings["input_number.minsoc"] = 0
@@ -7678,3 +7838,26 @@ async def test_pv_guard_fails_closed(coordinator, entry):
     with patch("custom_components.opti_akku.coordinator.pv_forecast_pair", side_effect=RuntimeError):
         other = SimpleNamespace(decision_id="other", attributes={})
         assert not coordinator._pv_inputs_still_ready(other, dict(entry.options), {}, now, 0, None)
+
+
+async def test_pv_guard_covers_a_standby_charge_for_the_ambitious_window(coordinator, entry):
+    """#291 review: that window rests on the ambitious plan's time series."""
+    from types import SimpleNamespace
+
+    from custom_components.opti_akku import ambitious_precharge
+
+    now = dt_util.utcnow()
+    charge = SimpleNamespace(decision_id="standby_charge", attributes={})
+    options = {**entry.options, "ambitious_precharge": dict(AMBITIOUS_OPTION)}
+
+    def ready(status, index):
+        with patch.object(coordinator, "_ambitious_pv_timeline", return_value=(status, {}, index)):
+            return coordinator._pv_inputs_still_ready(charge, options, {}, now, None, 0)
+
+    coordinator._standby_window_kind = ambitious_precharge.DECISION
+    assert ready("ready", 0)
+    assert not ready("stale", None)
+    assert not ready("ready", 1)
+    # A window from prices alone needs no PV forecast.
+    coordinator._standby_window_kind = "grid_precharge"
+    assert ready("stale", None)

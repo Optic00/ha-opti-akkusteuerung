@@ -8,6 +8,26 @@ Neustart Quellen und Gerätestatus prüfen, bevor Schreibzugriffe wieder freigeg
 
 ## [Unreleased]
 
+### Behoben
+
+- **Erhaltungsladung vor geplantem Netzladen, wenn der Akku unter die Standby-Reserve sinkt (#291).**
+  Die Standby-Reserve galt bei MinSOC ab Höhe der Reserve als erfüllt und sperrte sonst
+  nur das Entladen. Durch den Eigenverbrauch sank ein Akku trotz MinSOC 10 % von
+  9 auf 0 %, und das Netzladen begann 31 Minuten zu spät. Liegt der Ladestand
+  nachts vor geplantem Netzladen unter der Reserve, lädt Opti jetzt kurz aus dem
+  Netz bis 2 % darüber, höchstens bis maxsoc (Entscheidung `standby_charge`, nur SMA). In teuren Slots und
+  während einer E-Auto-Schnellladung wartet ihr Start, außer bei höchstens 1 %. Das soll
+  den Standby vermeiden, ist aber noch nicht an einer Anlage nachgewiesen. In Nächten ohne
+  geplantes Netzladen ändert sich nichts, Reserve 0 schaltet auch das aus. Die
+  Diagnose meldet `below_reserve` statt `minsoc_covers`, wenn der Ladestand
+  darunter liegt und nicht geladen wird, `charge_waiting`, solange sie wartet.
+- **Standby-Reserve kennt das Ladefenster unter der Einspeisevergütung (#287, Punkt 2).**
+  Sie meldete den ersten Slot vor Sonnenaufgang unter der Vergütung als geplant,
+  auch wenn die Strategie auf einen günstigeren Slot nach Sonnenaufgang wartet.
+  Jetzt gilt dieselbe Fensterregel wie in der Strategie. Slots, in denen die
+  Strategie wegen des Preisniveaus nicht vorlädt, zählen für die Standby-Reserve
+  ebenfalls nicht mehr als geplant. Der Rangschutz ist noch nicht umgestellt.
+
 ## [2026.12-beta3] - 2026-12-31
 
 Fehlerkorrekturen nach dem Feature-Freeze. Die Korrekturen für SMA (#294) und

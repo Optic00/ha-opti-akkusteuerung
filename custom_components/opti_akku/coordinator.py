@@ -44,6 +44,7 @@ from .charge_curve import HYSTERESIS_POINTS, ChargeCurveError, active_points, cu
 from .command_evidence import build_command_evidence
 from .device import PV_SURPLUS_ONLY, PendingCommandError, DeviceAdapter, StaleCommandError
 from .engine import Evaluation
+from .fixed_prices import fixed_price_plan
 from .const import (
     CYCLE_FAILURE_CLEAR_SECONDS,
     CYCLE_FAILURE_GRACE_SECONDS,
@@ -71,7 +72,12 @@ from .source_quality import DEFAULT_FORECAST_MAX_AGE, forecast_poll_states, fore
 from .negative_price_hold import NegativePriceHoldShadow, negative_price_hold_check
 from .peak_rank import HOLD_DECISION as PEAK_RANK_HOLD_DECISION
 from .peak_rank import PeakRankShadow, apply_peak_rank_hold, peak_rank_check
-from .standby_reserve import STANDBY_RESERVE_DECISION, apply_standby_reserve, next_grid_charge
+from .standby_reserve import (
+    STANDBY_CHARGE_DECISION,
+    STANDBY_RESERVE_DECISION,
+    apply_standby_reserve,
+    next_grid_charge,
+)
 from . import ambitious_precharge
 from .peak_rank import model_assumptions as peak_rank_model_assumptions
 from .planner_shadow import ForecastHistory, PlannerInputs, PlannerShadow, price_periods, pv_forecast_hourly
@@ -339,6 +345,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Memory only: after a restart the fresh check decides.
         self._peak_rank_latch: tuple[tuple[str, Any], str] | None = None
         self._standby_reserve_latched = False
+        self._standby_charging = False
+        self._standby_window_kind: str | None = None
         # Memory only: a running ambitious precharge charges up to its target.
         self._ambitious_charging = False
         # Pair index of the PV time series the last ambitious plan used (#264 review).
@@ -1330,6 +1338,8 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Neither may the engine's hysteresis continue the grid charge or hold
             # of the ambitious precharge after the plan ends.
             or previous_data.get("decision_id") == ambitious_precharge.DECISION
+            # Nor the maintenance charge of the standby reserve (#291).
+            or previous_data.get("decision_id") == STANDBY_CHARGE_DECISION
         ):
             # The engine continues from its own L1/L2 mode, not from the hold:
             # the L2 band reads the previous mode.
@@ -1558,6 +1568,9 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         result, ambitious = self._apply_ambitious_precharge(
             result, now, states, captured_options, demand_sources)
         result, standby_reserve = self._apply_standby_reserve(result, now, ambitious)
+        if (result.decision_id == STANDBY_CHARGE_DECISION
+                and arbitrage_hold.get("hold_controls_battery") is True):
+            arbitrage_hold.update(hold_status="higher_priority", hold_controls_battery=False)
         for key, value in result.helper_updates.items():
             if (key in self.settings and revision == self._revision
                     and soft_revision == self._soft_revision):
@@ -1586,6 +1599,16 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             charge_power_limits.append(curve[1])
         if (cell_limit := self._cell_throttle_limit(result.states)) is not None:
             charge_power_limits.append(cell_limit[1])
+        if result.decision_id == STANDBY_CHARGE_DECISION and mode == "Akku Netzladen":
+            # The engine planned the power for its own PV charge mode; a PV peak
+            # release must not raise the power drawn from the grid (#291 review).
+            params["charge_power_w"] = min(params["charge_power_w"], ambitious_precharge.strategy_charge_w(
+                soc=finite(result.states.get("sensor.opti_soc")) or 0.0, temperature=temperature,
+                capacity_kwh=params["capacity_wh"] / 1000,
+                max_w=self.settings["input_number.akkusteuerung_max_ladestaerke"],
+                score=result.states.get("sensor.opti_forecast_score"),
+                manual_limit=self.settings["input_boolean.opti_manuelle_ladegrenze"] is True))
+
         def pv_surplus_only() -> None:
             # Charge only from PV surplus: no minimum charge power, and the
             # device keeps any other grid charging path closed (#283).
@@ -1743,8 +1766,10 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if (
                         (peak_rank_control or (isinstance(arbitrage_cfg, dict)
                                                and arbitrage_cfg.get("hold_enabled") is True)
-                         # The ambitious precharge chose its slot by price (#263 review).
-                         or getattr(result, "decision_id", None) == ambitious_precharge.DECISION)
+                         # The ambitious precharge chose its slot by price (#263 review),
+                         # the maintenance charge waits by price level (#291 review).
+                         or getattr(result, "decision_id", None)
+                         in (ambitious_precharge.DECISION, STANDBY_CHARGE_DECISION))
                         # Numeric comparison: the engine returns states as
                         # text, the fresh inputs are numbers. Compared raw,
                         # every write looked superseded (write stall).
@@ -1826,6 +1851,15 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._last_error = f"Schreibvorgang nicht bestätigt: {type(err).__name__}"
             if failsafe_hold:
                 self._record_failsafe_attempt(monotonic_now, command_result == "confirmed", write_failed)
+        # Only a charge in effect on the device continues above the reserve
+        # (#291): confirmed now or, unchanged, by an earlier command. While the
+        # inverter is briefly not ready nothing is written; the last verdict stays.
+        self._standby_charging = (
+            result.decision_id == STANDBY_CHARGE_DECISION and mode == "Akku Netzladen"
+            and params["charge_power_w"] > 0 and self.write_enabled and not self.shadow_mode
+            and self._applied_mode == mode
+            and (command_result == "confirmed" or self._last_signature == signature
+                 if connection["write_ready"] else self._standby_charging))
         if persistent_violation and not renew and not write_failed and self._violation_renewals >= VIOLATION_MAX_RENEWALS:
             self._last_error = f"Sperrverletzung hält trotz {VIOLATION_MAX_RENEWALS} Erneuerungen an"
         result.states["binary_sensor.opti_connection"] = "on" if self._online else "off"
@@ -2343,12 +2377,16 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _pv_inputs_still_ready(self, result, options, demand_sources, now, pv_pair, ambitious_index) -> bool:
         """Whether the PV forecast the command rests on is still the same usable one (#264 review).
 
-        An ambitious precharge command rests on its own time series only;
+        An ambitious precharge command, also the maintenance charge for its
+        planned window (#291), rests on its own time series only;
         every other charging command on the P10 half hours. A switch to
         another source counts as changed: the decision used the old one.
         """
         try:
-            if getattr(result, "decision_id", None) == ambitious_precharge.DECISION:
+            decision = getattr(result, "decision_id", None)
+            if decision == ambitious_precharge.DECISION or (
+                    decision == STANDBY_CHARGE_DECISION
+                    and self._standby_window_kind == ambitious_precharge.DECISION):
                 cfg = ambitious_precharge.option_config(options)
                 if cfg is None or ambitious_index is None:
                     return False
@@ -2429,6 +2467,15 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return changed, {**report, "quantile": cfg["quantile"], "min_gain_ct": cfg["min_gain_ct"],
                          "controls_battery": controls}
 
+    def _standby_price_series(self, result, now) -> dict[str, Any] | None:
+        """Price series; a fixed tariff adds the day the strategy knows from midnight on."""
+        series = result.attributes.get("sensor.opti_price_series")
+        if self.entry.options.get("price_provider") != "fixed_windows" or not series:
+            return series
+        tomorrow = dt_util.start_of_local_day(dt_util.as_local(now)) + timedelta(days=1)
+        _current, following, _period = fixed_price_plan(self.entry.options.get("price_windows"), tomorrow)
+        return {**series, "day_after_tomorrow": following["tomorrow"]}
+
     def _apply_standby_reserve(self, result, now, ambitious=None):
         """Keep an SMA STP SE awake until a grid charge planned tonight (#222)."""
         try:
@@ -2437,7 +2484,7 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             settings = self.settings
             window = next_grid_charge(
                 now=now, timezone=dt_util.DEFAULT_TIME_ZONE,
-                price_series=result.attributes.get("sensor.opti_price_series"),
+                price_series=self._standby_price_series(result, now),
                 horizon_end=peak.get("horizont_ende"), sunrise=sun_attributes.get("next_rising"),
                 grid_charging=settings.get("input_boolean.opti_prognose_netzladen") is True,
                 peak_reserve_active=result.states.get("binary_sensor.opti_peak_reserve_aktiv") == "on",
@@ -2451,16 +2498,20 @@ class OptiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if ambitious:
                 window = ambitious_precharge.standby_window(ambitious, window)
+            self._standby_window_kind = window.get("kind")
             held, report, self._standby_reserve_latched = apply_standby_reserve(
                 result, reserve_soc=settings.get("input_number.opti_standby_reserve_soc"),
                 backend=self.entry.data.get("backend", "sma"), window=window,
                 latched=self._standby_reserve_latched,
                 eligible=self.strategy_enabled and self.manual_mode is None,
                 timezone=dt_util.DEFAULT_TIME_ZONE,
+                # A write stop since the last cycle has cleared the applied mode.
+                charging=self._standby_charging and self._applied_mode == "Akku Netzladen",
             )
-        except Exception as err:  # Fail-open: the reserve only ever withholds energy.
+        except Exception as err:  # Without a verdict the strategy decides alone, no maintenance charge.
             _LOGGER.debug("Standby reserve unavailable: %s", type(err).__name__)
             self._standby_reserve_latched = False
+            self._standby_charging = False
             return result, {"status": "error", "controls_battery": False}
         return held, report
 
